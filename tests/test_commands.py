@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agental import Agental, AgentalConnectionError, AgentalError, ApiError, AsyncAgental, CommandOutputEvent, CommandOutputFrom, CommandStdinState
+from agental import Agental, AgentalConnectionError, AgentalError, AgentSilentError, ApiError, AsyncAgental, CommandOutputEvent, CommandOutputFrom, CommandStdinState
 
 ID = "sbx_0123456789abcdef"
 CMD = "cmd_0123456789abcdef"
@@ -403,3 +403,21 @@ def test_kill_gives_five_seconds_unless_told_otherwise() -> None:
 
     assert inspect.signature(Commands.kill).parameters["grace"].default == 5.0
     assert inspect.signature(AsyncCommands.kill).parameters["grace"].default == 5.0
+
+
+def test_output_cut_each_time_by_the_agent_not_answering_raises_agent_silent_an_agental_connection_error_still() -> None:
+    words = "The agent in this sandbox that runs its commands is not answering."
+    silent = f'event: failed\ndata: {json.dumps({"code": "agent_silent", "message": words})}\n\nevent: error\ndata: {words}\n\n'
+    commands, _ = scripted(*[events(silent) for _ in range(6)])
+    with pytest.raises(AgentSilentError) as raised:
+        list(commands.output(CMD))
+    assert isinstance(raised.value, AgentalConnectionError)
+    assert raised.value.code == "agent_silent"
+    assert "not answering" in str(raised.value)
+
+    # Any other failure is an AgentalConnectionError as before.
+    other = 'event: failed\ndata: {"code":"read_failed","message":"failed"}\n\nevent: error\ndata: failed\n\n'
+    commands, _ = scripted(*[events(other) for _ in range(6)])
+    with pytest.raises(AgentalConnectionError) as raised_other:
+        list(commands.output(CMD))
+    assert not isinstance(raised_other.value, AgentSilentError)

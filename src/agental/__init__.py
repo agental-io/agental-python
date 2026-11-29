@@ -57,7 +57,7 @@ from ._sync import (
     Templates,
 )
 from ._version import __version__ as __version__
-from .errors import AgentalConnectionError, AgentalError, AgentalTimeoutError, ApiError, BURST_REFUSALS, ProxyError
+from .errors import AgentalConnectionError, AgentalError, AgentSilentError, AgentalTimeoutError, ApiError, BURST_REFUSALS, ProxyError
 from .models import (
     AccountEmail,
     AccountMailUsage,
@@ -251,6 +251,7 @@ __all__ = [
     "AccountMailUsage",
     "Agental",
     "AgentalConnectionError",
+    "AgentSilentError",
     "AgentalError",
     "AgentalTimeoutError",
     "ApiError",

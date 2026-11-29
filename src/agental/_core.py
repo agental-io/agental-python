@@ -21,7 +21,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
-from .errors import AgentalConnectionError, AgentalError, AgentalTimeoutError, ApiError, ProxyError
+from .errors import AgentalConnectionError, AgentalError, AgentSilentError, AgentalTimeoutError, ApiError, ProxyError
 from .models import Command, CommandOutputEvent, ExecEvent, TerminalExit, build
 
 DEFAULT_BASE_URL = "https://agental.io"
@@ -602,6 +602,7 @@ class OutputReader:
         self.at = {"stdout": stdout, "stderr": stderr}
         self.ended = False
         self.continued = False
+        self.failure: str | None = None
 
     def call(self, path: str, command_id: str, follow: bool) -> Call:
         """The request that reads the output from where this reader is."""
@@ -611,6 +612,7 @@ class OutputReader:
     def connected(self) -> None:
         """A new stream begins: what the last one said of how it closed no longer holds."""
         self.continued = False
+        self.failure = None
 
     def event(self, event: str, data: str) -> CommandOutputEvent | None:
         """What an event says, as one to give the caller, or None for one that only moves where to go on from."""
@@ -634,7 +636,19 @@ class OutputReader:
             return CommandOutputEvent(type="end", command=build(Command, json.loads(data)))
         if event == "gone":
             raise ApiError(410, "output_gone", "The command's sandbox no longer holds its output: get() gives the last of it, as last saved.")
+        if event == "failed":
+            # Why the stream is cut, with a code, said before its error event.
+            # Only advisory: data that is not the object it should be says nothing, and ends no read.
+            try:
+                said = json.loads(data)
+            except ValueError:
+                said = None
+            code = said.get("code") if isinstance(said, dict) else None
+            self.failure = code if isinstance(code, str) else None
+            return None
         if event == "error":
+            if self.failure == "agent_silent":
+                raise AgentSilentError(f"The command's output cannot be read: {data}")
             raise AgentalConnectionError(f"The output stream was cut: {data}")
         return None
 

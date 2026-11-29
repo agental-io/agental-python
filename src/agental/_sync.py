@@ -796,9 +796,10 @@ class Commands:
 
         A stream that is cut, or that the API closes after 5 minutes, is opened again from the
         byte after the last one given, so nothing comes twice. It gives up after 5 cuts in a row
-        with nothing read. Once its sandbox's machine is gone the output is too: that raises
-        ApiError output_gone, and get() has the last of it as last saved. Reading output never
-        affects the command.
+        with nothing read: with AgentSilentError (code agent_silent) when the last cut was the
+        sandbox's agent not answering, AgentalConnectionError otherwise. Once its sandbox's
+        machine is gone the output is too: that raises ApiError output_gone, and get() has the
+        last of it as last saved. Reading output never affects the command.
         """
         reader = _core.OutputReader(stdout, stderr)
         cuts = 0
