@@ -111,6 +111,7 @@ from .models import (
     TelemetryTest,
     ClaudeConnection,
     ClaudeSession,
+    RunsOnJobs,
     RunsOnRepositories,
     RunsOnRepository,
     RunsOnSandbox,
@@ -2877,6 +2878,7 @@ class AsyncAgental:
         from_: str | datetime | None = None,
         to: str | datetime | None = None,
         step: LimitsStep | None = None,
+        range: Literal["month"] | None = None,
     ) -> Limits:
         """How close the account runs to its plan's limits, in millionths of a US dollar.
 
@@ -2894,7 +2896,8 @@ class AsyncAgental:
         and is refused with burst_budget_reached past the monthly budget. On the free plan,
         until the account has paid for something, the running count is Prices.free.unpaid_units.
         """
-        query = {"from": _core.iso(from_), "to": _core.iso(to), "step": step}
+        # range="month" reads from the start of the account's own billing month, which need not be the 1st, in place of from_.
+        query = {"from": _core.iso(from_), "to": _core.iso(to), "step": step, "range": range}
         return build(Limits, await self._http.run(_core.one(Call("GET", "/v1/limits", query=query, replay=True))))
 
     async def replay_last_month(self) -> PlanReplay:
@@ -3108,6 +3111,15 @@ class AsyncAgental:
         """
         body = {key: value for key, value in (("poolMax", pool_max), ("templateId", template_id)) if value is not _UNSET}
         return build(RunsOnRepository, await self._http.run(_core.one(Call("PUT", f"/v1/runs-on/repositories/{_repo_path(repository)}", body=body, replay=True))))
+
+    async def runs_on_jobs(self, *, repository: str | None = None, since: str | None = None, limit: int | None = None) -> RunsOnJobs:
+        """The organization's GitHub Actions jobs that asked for agental, newest first.
+
+        Of one repository (owner/name) or all, heard of since a time, at most limit (1 to 500,
+        50 by default). Never older than the history the organization keeps.
+        """
+        query = {key: str(value) for key, value in {"repository": repository, "since": since, "limit": limit}.items() if value is not None}
+        return build(RunsOnJobs, await self._http.run(_core.one(Call("GET", "/v1/runs-on/jobs", query=query or None, replay=True))))
 
     async def reset_runs_on_repository(self, repository: str) -> None:
         """Puts a repository's pool back to the defaults. Its sandboxes are kept. When it has no settings it raises an ApiError with the status 404."""

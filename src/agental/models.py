@@ -1709,6 +1709,14 @@ class BurstQuote:
 
 
 @dataclass
+class BudgetMonth:
+    """The month a budget is counted over, in UTC: the account's own billing month, which need not start on the 1st."""
+
+    start: str
+    end: str
+
+
+@dataclass
 class LimitsNow:
     """Where the account stands against its plan now: its running count, what it started in the last 15 minutes against its free starts, and its burst fees against its budget.
 
@@ -1754,6 +1762,9 @@ class LimitsNow:
     spent_micros: int
     #: The most it spends on burst fees in a month. A start that would go past it is refused with burst_budget_reached.
     budget_micros: int
+    #: The month spent_micros and the budget are counted over, or None where the account has no billing month
+    #: (and from an API before it).
+    budget_month: BudgetMonth | None
     #: Whether the account set its budget. False: it is default_budget_micros.
     budget_set: bool
     default_budget_micros: int
@@ -2230,6 +2241,49 @@ class RunsOnRepositories:
     available: bool
     default_pool_max: int | None
     repositories: list[RunsOnRepository]
+
+
+@dataclass
+class RunsOnJob:
+    """A GitHub Actions job that asked for agental: its workflow, branch and sandbox, and where it stands or how it ended."""
+
+    #: GitHub's id of the job.
+    job_id: int
+    #: GitHub's id of its workflow run.
+    run_id: int
+    #: owner/name, in lower case.
+    repository: str
+    #: Its workflow's name. None for a job heard of before agental kept it.
+    workflow: str | None
+    #: The job's name in its workflow.
+    name: str | None
+    #: The branch it ran for.
+    branch: str | None
+    #: The commit it ran for.
+    commit: str | None
+    #: tiny, small, medium or large.
+    size: str
+    #: waiting, starting, running, succeeded, failed, cancelled, skipped, ended (GitHub did not say how) or error (agental gave it up).
+    state: str
+    #: Why a waiting job has no runner yet.
+    wait_reason: str | None
+    #: For state error: what went wrong, in words to show a person.
+    error: str | None
+    #: The sandbox it ran on.
+    sandbox_id: str | None
+    #: When agental first heard of it.
+    created_at: str
+    started_at: str | None
+    ended_at: str | None
+
+
+@dataclass
+class RunsOnJobs:
+    """The organization's GitHub Actions jobs that asked for agental, newest first."""
+
+    #: Whether GitHub Actions jobs run on sandboxes here.
+    available: bool
+    jobs: list[RunsOnJob]
 
 
 @dataclass

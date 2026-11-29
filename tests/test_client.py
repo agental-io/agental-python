@@ -992,6 +992,7 @@ def burst(**changes: Any) -> dict[str, Any]:
         "unpaid": False,
         "spentMicros": 0,
         "budgetMicros": 50_000_000,
+        "budgetMonth": {"start": "2026-11-07T14:20:00.000Z", "end": "2026-12-07T14:20:00.000Z"},
         "budgetSet": False,
         "defaultBudgetMicros": 50_000_000,
         "nextStart": [quote("tiny"), quote("small"), quote("medium")],
@@ -1058,9 +1059,12 @@ def test_the_limits_is_read_over_today_or_a_range_and_its_budget_is_set_and_clea
     assert (read.series[0].peak_running_mb, read.bursts[0].ended_at, read.bursts[0].by_source[0].name, read.bursts[0].refused) == (8192, None, "acme/web", {"running_count": 2})
     assert (read.refused.total, read.refused.by_reason[0].reason, read.speed.p50_ms, read.peak_at) == (1, "running_count", 900, "2026-11-13T00:05:00.000Z")
     assert (script.sent[0].method, script.sent[0].url.path, script.sent[0].url.query) == ("GET", "/v1/limits", b"")
+    # The budget's month is the account's own billing month, which need not start on the 1st.
+    assert read.now.budget_month is not None and read.now.budget_month.start == "2026-11-07T14:20:00.000Z"
     agental.limits(from_=datetime(2026, 11, 6, tzinfo=timezone.utc), to="2026-11-13T00:00:00Z", step="hour")
     assert script.sent[1].url.params["from"].startswith("2026-11-06T00:00:00")
     assert (script.sent[1].url.params["to"], script.sent[1].url.params["step"]) == ("2026-11-13T00:00:00Z", "hour")
+    assert "range" not in script.sent[1].url.params
 
     assert agental.set_limits_budget(0).budget_micros == 0
     assert (script.sent[2].method, script.sent[2].url.path, script.body(2)) == ("PUT", "/v1/limits/budget", {"budgetMicros": 0})
