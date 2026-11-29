@@ -1233,7 +1233,9 @@ class AsyncTemplate:
         """Sets what a sandbox on it may reach outside itself, in place of the rule it had.
 
         outbound is "open", "blocked" or "allowlist". With "allowlist", allow is every
-        IPv4 address and range it lets out to, as "203.0.113.7" or "198.51.100.0/24". A
+        IPv4 address and range it lets out to, as "203.0.113.7" or "198.51.100.0/24", over
+        any protocol and port, and every name, as "github.com" or "*.pythonhosted.org", over
+        HTTPS on port 443 alone. A
         sandbox is held to it with its own addresses on top. One made from it is held to it
         from its first boot, and one already on it takes it when it next starts, or now when
         apply() names it. Only where policy() says network_policy.
@@ -1492,7 +1494,8 @@ class AsyncSandbox:
     async def set_network(self, *, allow: list[str]) -> SandboxNetworkDetail:
         """Sets the addresses it may reach on top of its template's outbound rule, in place of the ones it had.
 
-        allow is IPv4 addresses and ranges, as "192.0.2.99" or "198.51.100.0/24", and an
+        allow is IPv4 addresses and ranges, as "192.0.2.99" or "198.51.100.0/24", and names,
+        as "github.com", over HTTPS on port 443 alone, and an
         empty list takes them away. They add to an allowlist, let it out to them alone on a
         blocked template, and change nothing while the template is open. The rule itself is
         the template's: Template.set_network(). It holds from when this answers, without a

@@ -135,7 +135,7 @@ class SandboxNetwork:
 
     #: open: everything. blocked: nothing. allowlist: only the addresses in allow.
     outbound: str
-    #: IPv4 addresses and ranges: its template's, then its own. Empty unless outbound is allowlist.
+    #: IPv4 addresses and ranges, and names: its template's, then its own. Empty unless outbound is allowlist.
     allow: list[str]
 
 
@@ -210,7 +210,7 @@ class TemplateNetwork:
 
     #: open: everything. blocked: nothing. allowlist: only the addresses in allow.
     outbound: str
-    #: IPv4 addresses and ranges. Empty unless outbound is allowlist.
+    #: IPv4 addresses and ranges, and names. Empty unless outbound is allowlist.
     allow: list[str]
 
 
@@ -374,6 +374,8 @@ class TemplateStart:
     snapshot_id: str | None
     #: Seconds a sandbox made from it runs after each start before it is stopped. None is the deployment's default, and so it is from an API older than it.
     ttl_seconds: int | None = None
+    #: The image of yours it starts from, as my-app or my-app@7 for a pinned build; None for our own image, a snapshot, or an API older than it.
+    image: str | None = None
 
 
 @dataclass
