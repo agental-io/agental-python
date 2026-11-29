@@ -123,7 +123,7 @@ class Spot:
     """
 
     #: What is done when its room is taken back. "stop" (the default): it is stopped, its disk kept, never its
-    #: memory. "delete": it is deleted. One run lasts at most 24 hours, and is then stopped with its disk.
+    #: memory. "delete": it is deleted.
     on_reclaim: Literal["delete", "stop"] | None = None
     #: The chance of being stopped, 0 to 1, at which sandbox.reclaim_chance is sent. Left out, 0.5.
     warn_at: float | None = None
@@ -362,7 +362,7 @@ class SandboxAutoStop:
     ttl_seconds: int | None
     #: ttl: its last start and ttl_seconds. account: a move by one of its account's keys, or the console.
     #: sandbox: a move by the sandbox itself. None with auto_stop_at.
-    set_by: Literal["ttl", "spot_limit", "account", "sandbox"] | None
+    set_by: Literal["ttl", "account", "sandbox"] | None
 
 
 @dataclass
@@ -2494,8 +2494,8 @@ class StoragePrices:
     stopped_micros_per_gb_month: int | None = None
     #: The days after each stop a stopped sandbox is free, whatever it stores. None from an API older than it.
     stopped_free_days: int | None = None
-    #: What an account that has not paid yet stores at most in stopped sandboxes, in bytes: 20 GB. None from an API older than it.
-    never_paid_max_stored_bytes: int | None = None
+    #: How many sandboxes an account that has not paid yet keeps stopped at most: 5. None from an API older than it.
+    never_paid_max_stopped_sandboxes: int | None = None
 
 
 @dataclass
@@ -2630,8 +2630,10 @@ class StoppedStorage:
     stored_bytes: int
     #: The part of stored_bytes still in its free days.
     free_stored_bytes: int
-    #: What the account may store at most: 20 GB until its first top-up, else None, no limit.
-    max_stored_bytes: int | None
+    #: How many of its sandboxes are stopped now; deleted ones kept for their snapshots are not counted.
+    stopped_sandboxes: int
+    #: How many it may keep stopped at most: 5 until its first top-up, else None, no limit.
+    max_stopped_sandboxes: int | None
     #: Whether a stop may keep a sandbox's memory: not until the account's first top-up.
     keeps_memory: bool
 
