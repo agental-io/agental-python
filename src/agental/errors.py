@@ -39,7 +39,8 @@ class ApiError(AgentalError):
         self.fee_micros = fee_micros
         #: On a start refused with 429 or 409 for its burst: seconds until the same start would cost no burst fee. None
         #: where waiting would not help (running_limit_reached, or a start larger than the plan's whole free
-        #: burst), and on any other error.
+        #: burst). On a large body refused with too_many_uploads or uploads_busy (which the client sends again by
+        #: itself, up to max_retries): seconds to wait before sending it again. None on any other error.
         self.retry_after_seconds = retry_after_seconds
         #: On a create or start refused with 429 or 409: how many of the account's creates and starts were refused with the
         #: same code in the last hour, this one with them. None on any other error.

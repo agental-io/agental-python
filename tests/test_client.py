@@ -324,6 +324,39 @@ def test_a_command_is_a_list_as_given_or_a_line_of_shell_and_is_never_sent_twice
     assert len(script.sent) == 6
 
 
+def test_a_large_body_the_api_had_no_place_for_is_sent_again_a_conditional_write_too() -> None:
+    agental, script = scripted(
+        answer(200, sandbox()),
+        refusal(429, "too_many_uploads"),
+        refusal(503, "uploads_busy"),
+        answer(200, {"path": "a.txt", "bytes": 2}),
+        refusal(429, "too_many_uploads"),
+        refusal(429, "too_many_uploads"),
+        refusal(429, "too_many_uploads"),
+        refusal(429, "too_many_uploads"),
+    )
+    box = agental.sandboxes.get(ID)
+    assert box.files.write("a.txt", "hi", if_modified_at="2026-11-30T00:00:00Z").bytes == 2
+    assert len(script.sent) == 4
+    assert script.body(3) == script.body(1)
+    # It is sent again as often as any other, and no more.
+    with pytest.raises(ApiError, match="too_many_uploads"):
+        box.files.write("a.txt", "hi")
+    assert len(script.sent) == 8
+
+
+def test_a_large_body_the_api_had_no_place_for_waits_the_seconds_it_asks_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    waits: list[float] = []
+    monkeypatch.setattr("agental._sync.time.sleep", waits.append)
+    agental, _ = scripted(
+        answer(200, sandbox()),
+        answer(429, {"error": {"code": "too_many_uploads", "message": "wait", "retryAfterSeconds": 5}}),
+        answer(200, {"path": "a.txt", "bytes": 2}),
+    )
+    agental.sandboxes.get(ID).files.write("a.txt", "hi")
+    assert waits == [5.0]
+
+
 def test_a_request_the_api_turned_away_as_it_restarted_is_sent_again_a_command_too() -> None:
     agental, script = scripted(
         answer(200, sandbox()),

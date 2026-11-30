@@ -140,10 +140,17 @@ def wait_before(failure: AgentalError, attempt: int, config: Settings, *, replay
     The waits are the ones the API asks for: a request cut off by a move is sent again at
     once, a move under way is waited out, and a proxy or a failing host is given ten times
     the shortest wait. Only a request that may be sent twice is sent again, except one the
-    API turned away as it restarted: nothing was done with that one, a command neither.
+    API turned away as it restarted, or had no place for a large body of: nothing was done with
+    those.
     """
     if isinstance(failure, ApiError) and failure.code == "restarting":
         return config.retry_delay if attempt < config.max_retries else None
+    # A large body the API had no place for: it read none of it, so a write is safe to send again
+    # once the wait the API asks for has passed.
+    if isinstance(failure, ApiError) and failure.code in ("too_many_uploads", "uploads_busy"):
+        if attempt >= config.max_retries:
+            return None
+        return float(failure.retry_after_seconds) if failure.retry_after_seconds is not None else config.retry_delay
     if not replay:
         return None
     if isinstance(failure, ApiError):
