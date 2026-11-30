@@ -1,0 +1,221 @@
+{
+  "about": "Shared test vectors for sealed secrets (docs/sealed-secrets.md). The same file is deploy/box/hidden-proxy/testdata/sealed-vectors.json, sdk/typescript/test/sealed-vectors.json and sdk/python/tests/sealed_vectors.json; a test keeps them equal. Every key here is a test key, made from fixed bytes.",
+  "root": {
+    "seed": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+    "publicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0"
+  },
+  "recipients": {
+    "key": {
+      "privateKey": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw"
+    },
+    "orgKey": {
+      "privateKey": "ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A",
+      "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns"
+    }
+  },
+  "keys": {
+    "key": {
+      "kid": "sk_aaa8fff703b50b2297f4f6e1",
+      "suite": "x25519-hkdf-sha256-aes256gcm",
+      "owner": "agental",
+      "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+      "signature": "8KmrNK85bbwWFtnV6c9H4lb8OdMFXuznjUAF6bQphZ_7xtLPaUMjkH3e4dSJQbovoHkYKowB-jqibL4gm7YuBw"
+    },
+    "orgKey": {
+      "kid": "sk_4457134794559182226754e9",
+      "suite": "x25519-hkdf-sha256-aes256gcm",
+      "owner": "org_0123456789abcdef",
+      "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+      "signature": "IZWuzU3bAn8p3IlAybMaxnYBCdfqL1gMl2a7wxpuPqhhRIJlzm1PMEXggyes78sHqaN9oWUfudJhsgEPr11-CA"
+    }
+  },
+  "refusedKeys": [
+    {
+      "why": "signed by another root key",
+      "key": {
+        "kid": "sk_aaa8fff703b50b2297f4f6e1",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "owner": "agental",
+        "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+        "signature": "qFVM2zsATsfT1qsbCNdmuQl9E3E952FvqCKcew1NQsFx6j48gpoEfAoRT6B8q6XL3veT2HaGhaOWBM6owXA1Dg"
+      }
+    },
+    {
+      "why": "owner changed after signing",
+      "key": {
+        "kid": "sk_aaa8fff703b50b2297f4f6e1",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "owner": "org_0123456789abcdef",
+        "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+        "signature": "8KmrNK85bbwWFtnV6c9H4lb8OdMFXuznjUAF6bQphZ_7xtLPaUMjkH3e4dSJQbovoHkYKowB-jqibL4gm7YuBw"
+      }
+    },
+    {
+      "why": "kid does not fit its public key",
+      "key": {
+        "kid": "sk_000000000000000000000000",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "owner": "agental",
+        "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+        "signature": "8KmrNK85bbwWFtnV6c9H4lb8OdMFXuznjUAF6bQphZ_7xtLPaUMjkH3e4dSJQbovoHkYKowB-jqibL4gm7YuBw"
+      }
+    },
+    {
+      "why": "another suite",
+      "key": {
+        "kid": "sk_aaa8fff703b50b2297f4f6e1",
+        "suite": "p256-hkdf-sha256-aes256gcm",
+        "owner": "agental",
+        "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+        "signature": "8KmrNK85bbwWFtnV6c9H4lb8OdMFXuznjUAF6bQphZ_7xtLPaUMjkH3e4dSJQbovoHkYKowB-jqibL4gm7YuBw"
+      }
+    },
+    {
+      "why": "an owner holding a newline",
+      "key": {
+        "kid": "sk_aaa8fff703b50b2297f4f6e1",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "owner": "agental\nx",
+        "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+        "signature": "8KmrNK85bbwWFtnV6c9H4lb8OdMFXuznjUAF6bQphZ_7xtLPaUMjkH3e4dSJQbovoHkYKowB-jqibL4gm7YuBw"
+      }
+    }
+  ],
+  "sealed": [
+    {
+      "secret": {
+        "value": "ghp_example0123456789abcdefghij",
+        "hosts": [
+          "api.github.com",
+          "github.com"
+        ],
+        "org": "org_0123456789abcdef",
+        "name": "GITHUB_TOKEN",
+        "sealedAt": "2026-11-30T12:00:00.000Z"
+      },
+      "sealingKey": "key",
+      "ephemeral": {
+        "privateKey": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8",
+        "publicKey": "YFpyXSpK3-6xop4X7dYhwbdZPujNvESsbEq24vgF0jw"
+      },
+      "envelope": {
+        "v": 1,
+        "kid": "sk_aaa8fff703b50b2297f4f6e1",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "enc": "YFpyXSpK3-6xop4X7dYhwbdZPujNvESsbEq24vgF0jw",
+        "ct": "nzUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4hpgjO4r900S4sNr8eif3HRBdl6INgRC5_hwfGEzR3FVCn6SPjXP70oTbbsOWLXA1gadZfM"
+      }
+    },
+    {
+      "secret": {
+        "value": "sk-ant-é unicode “quoted” \\ back\nslash",
+        "hosts": [
+          "*.anthropic.com"
+        ],
+        "org": "org_fedcba9876543210",
+        "name": "ANTHROPIC_API_KEY",
+        "sealedAt": "2026-11-30T12:00:01.000Z"
+      },
+      "sealingKey": "key",
+      "ephemeral": {
+        "privateKey": "wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8",
+        "publicKey": "3CzKMejkO72R3_fkdcyjNH60eBB9W9dlq6SuSjDDXUQ"
+      },
+      "envelope": {
+        "v": 1,
+        "kid": "sk_aaa8fff703b50b2297f4f6e1",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "enc": "3CzKMejkO72R3_fkdcyjNH60eBB9W9dlq6SuSjDDXUQ",
+        "ct": "T0KZoX04ipolNftKyTW9D3IsqS3_P-j0tZ_lANbK48nVFlEDv5Lzhr1SC_bJwqHMCHNye75ObUiMXy-RSpKfRTJogga1dLjDVdjUEEVxK_yQYRVBO7XxIiErECSnGZG3xLrTQSyPyqYjG-Jg1HRJqggiw6SIZV8IQA-E9-rBIui-kIjonFq8IVVm5aV8h_laG9IrF1UX-ZbtvcuSjcx2bi--tOHiXHjWBCf8Gv7fOdsX0PwfJ9ecAqsAkScGl-Krzchf"
+      }
+    },
+    {
+      "secret": {
+        "value": "ghp_example0123456789abcdefghij",
+        "hosts": [
+          "api.github.com",
+          "github.com"
+        ],
+        "org": "org_0123456789abcdef",
+        "name": "GITHUB_TOKEN",
+        "sealedAt": "2026-11-30T12:00:00.000Z"
+      },
+      "sealingKey": "orgKey",
+      "ephemeral": {
+        "privateKey": "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8",
+        "publicKey": "Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8"
+      },
+      "envelope": {
+        "v": 1,
+        "kid": "sk_4457134794559182226754e9",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "enc": "Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8",
+        "ct": "2iiUGPBwFHxMPztSNnX3K47eYIdQ7JJX6VwFL7jwSlEgGvK0aFD20qgEGMPhmMmD413c35NDJjHLtmHUGD8kvmOYdW7FzeABP53V4n-2-kPOYDk8xMBgLXfyiEmDuDnllIrbJXQDknidwnd8hyIjgWfNckxnWEzvyPPFHjG0TcyZp5guOWwheGw5VWNDUGVhxeGttv8fowsoTn2aSmvxDX6JBdLHrsXd8B9GYMRIowAT7RaUiVlAJTJgPdU"
+      }
+    }
+  ],
+  "refusedEnvelopes": [
+    {
+      "why": "another organization",
+      "envelope": {
+        "v": 1,
+        "kid": "sk_aaa8fff703b50b2297f4f6e1",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "enc": "YFpyXSpK3-6xop4X7dYhwbdZPujNvESsbEq24vgF0jw",
+        "ct": "nzUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4hpgjO4r900S4sNr8eif3HRBdl6INgRC5_hwfGEzR3FVCn6SPjXP70oTbbsOWLXA1gadZfM"
+      },
+      "org": "org_fedcba9876543210",
+      "name": "GITHUB_TOKEN"
+    },
+    {
+      "why": "another name",
+      "envelope": {
+        "v": 1,
+        "kid": "sk_aaa8fff703b50b2297f4f6e1",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "enc": "YFpyXSpK3-6xop4X7dYhwbdZPujNvESsbEq24vgF0jw",
+        "ct": "nzUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4hpgjO4r900S4sNr8eif3HRBdl6INgRC5_hwfGEzR3FVCn6SPjXP70oTbbsOWLXA1gadZfM"
+      },
+      "org": "org_0123456789abcdef",
+      "name": "GH_TOKEN"
+    },
+    {
+      "why": "ciphertext changed",
+      "envelope": {
+        "v": 1,
+        "kid": "sk_aaa8fff703b50b2297f4f6e1",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "enc": "YFpyXSpK3-6xop4X7dYhwbdZPujNvESsbEq24vgF0jw",
+        "ct": "njUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4hpgjO4r900S4sNr8eif3HRBdl6INgRC5_hwfGEzR3FVCn6SPjXP70oTbbsOWLXA1gadZfM"
+      },
+      "org": "org_0123456789abcdef",
+      "name": "GITHUB_TOKEN"
+    },
+    {
+      "why": "enc changed",
+      "envelope": {
+        "v": 1,
+        "kid": "sk_aaa8fff703b50b2297f4f6e1",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "enc": "YVpyXSpK3-6xop4X7dYhwbdZPujNvESsbEq24vgF0jw",
+        "ct": "nzUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4hpgjO4r900S4sNr8eif3HRBdl6INgRC5_hwfGEzR3FVCn6SPjXP70oTbbsOWLXA1gadZfM"
+      },
+      "org": "org_0123456789abcdef",
+      "name": "GITHUB_TOKEN"
+    },
+    {
+      "why": "sealed to another key",
+      "envelope": {
+        "v": 1,
+        "kid": "sk_4457134794559182226754e9",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "enc": "Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8",
+        "ct": "2iiUGPBwFHxMPztSNnX3K47eYIdQ7JJX6VwFL7jwSlEgGvK0aFD20qgEGMPhmMmD413c35NDJjHLtmHUGD8kvmOYdW7FzeABP53V4n-2-kPOYDk8xMBgLXfyiEmDuDnllIrbJXQDknidwnd8hyIjgWfNckxnWEzvyPPFHjG0TcyZp5guOWwheGw5VWNDUGVhxeGttv8fowsoTn2aSmvxDX6JBdLHrsXd8B9GYMRIowAT7RaUiVlAJTJgPdU"
+      },
+      "org": "org_0123456789abcdef",
+      "name": "GITHUB_TOKEN",
+      "recipient": "key"
+    }
+  ]
+}
