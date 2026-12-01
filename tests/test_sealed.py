@@ -43,9 +43,9 @@ def test_a_sealing_key_is_trusted_only_when_the_root_key_signed_it_as_it_is() ->
             verify_sealing_key(case["key"], ROOTS)
 
 
-def test_with_no_root_key_known_nothing_can_be_sealed() -> None:
+def test_with_no_root_key_given_nothing_can_be_sealed() -> None:
     with pytest.raises(SealingError, match="no root key"):
-        seal(KEY, **secret_args(SECRET))
+        seal(KEY, **secret_args(SECRET), roots=())
 
 
 def test_seal_gives_a_fresh_envelope_each_time_with_only_its_key_and_suite_in_the_clear() -> None:

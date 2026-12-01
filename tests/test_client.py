@@ -15,6 +15,7 @@ import httpx
 import pytest
 
 from agental import (
+    AccountSecrets,
     BURST_REFUSALS,
     Agental,
     AgentalConnectionError,
@@ -3169,3 +3170,79 @@ def test_an_upload_or_download_link_is_asked_for_by_path_with_its_time_when_give
     assert box.files.download_link("a.tgz", expires_in_seconds=120).method == "GET"
     assert script.sent[2].url.path == f"/v1/sandboxes/{ID}/files/download-link"
     assert script.body(2) == {"path": "a.tgz", "expiresInSeconds": 120}
+
+
+# Keys signed by the root key of the shared test vectors, not agental's, which the client trusts by default.
+SEALED_VECTORS = json.loads((Path(__file__).parent / "sealed_vectors.json").read_text())
+KEPT_SECRET = {"name": "GITHUB_TOKEN", "hosts": ["api.github.com"], "sealedTo": ["sk_1"], "usedBy": {"templates": [], "sandboxes": []}, "refused": [{"sandboxId": ID, "why": "not_held"}], "createdAt": "", "updatedAt": ""}
+
+
+def account_secrets_of(agental: Agental) -> AccountSecrets:
+    return AccountSecrets(agental._http, [SEALED_VECTORS["root"]["publicKey"]])
+
+
+def test_an_account_secret_is_sealed_here_for_the_organization_then_made_or_set_again_where_it_exists() -> None:
+    key = SEALED_VECTORS["keys"]["key"]
+    agental, script = scripted(
+        answer(200, {"keys": [key, {**key, "kid": "sk_theirs", "owner": "organization"}]}),
+        answer(200, {"activeOrganizationId": "org_1"}),
+        answer(201, KEPT_SECRET),
+        answer(200, {"keys": [key]}),
+        answer(200, {"activeOrganizationId": "org_1"}),
+        refusal(409, "secret_exists"),
+        answer(200, KEPT_SECRET),
+    )
+    secrets = account_secrets_of(agental)
+    kept = secrets.set("GITHUB_TOKEN", "ghp_0123456789", hosts=[" API.github.com", "api.github.com"])
+    assert kept.refused[0].sandbox_id == ID
+    assert [script.sent[0].url.path, script.sent[1].url.path] == ["/v1/secrets/key", "/v1/me"]
+    assert (script.sent[2].method, script.sent[2].url.path) == ("POST", "/v1/secrets")
+    body = script.body(2)
+    assert (body["name"], body["hosts"], [each["kid"] for each in body["sealed"]]) == ("GITHUB_TOKEN", ["api.github.com"], [key["kid"]])
+    assert b"ghp_0123456789" not in script.sent[2].content
+
+    secrets.set("GITHUB_TOKEN", "ghp_9876543210", hosts=["api.github.com"])
+    assert (script.sent[6].method, script.sent[6].url.path) == ("PUT", "/v1/secrets/GITHUB_TOKEN")
+    assert script.body(6)["sealed"] == script.body(5)["sealed"]
+    assert b"ghp_9876543210" not in script.sent[6].content
+
+
+def test_an_account_secret_is_not_sent_when_short_with_no_key_of_agentals_or_a_key_no_known_root_signed() -> None:
+    key = SEALED_VECTORS["keys"]["key"]
+    agental, script = scripted(
+        answer(200, {"keys": [{**key, "owner": "organization"}]}),
+        answer(200, {"keys": [key]}),
+        answer(200, {"activeOrganizationId": "org_1"}),
+    )
+    secrets = account_secrets_of(agental)
+    with pytest.raises(AgentalError, match="at least 8"):
+        secrets.set("TOKEN", "short", hosts=["a.test"])
+    with pytest.raises(AgentalError, match="no key of agental's servers"):
+        secrets.set("TOKEN", "long enough", hosts=["a.test"])
+    with pytest.raises(AgentalError, match="not signed"):
+        agental.secrets.set("TOKEN", "long enough", hosts=["a.test"])
+    assert all(request.method == "GET" for request in script.sent)
+
+
+def test_an_account_secret_is_listed_read_narrowed_and_deleted_and_a_template_uses_one_by_name() -> None:
+    agental, script = scripted(
+        answer(200, {"secrets": [KEPT_SECRET]}),
+        answer(200, KEPT_SECRET),
+        answer(200, KEPT_SECRET),
+        answer(200, {"usedBy": {"templates": ["tpl_0000000000000002"], "sandboxes": []}}),
+        answer(200, template()),
+        answer(200, {**KEPT_SECRET, "usedBy": {"templates": ["tpl_0000000000000002"], "sandboxes": []}}),
+        answer(204),
+    )
+    assert [each.name for each in agental.secrets.list()] == ["GITHUB_TOKEN"]
+    assert agental.secrets.get("GITHUB_TOKEN").used_by.templates == []
+    agental.secrets.narrow_hosts("GITHUB_TOKEN", ["api.github.com"])
+    assert (script.sent[2].method, script.sent[2].url.path, script.body(2)) == ("PUT", "/v1/secrets/GITHUB_TOKEN", {"hosts": ["api.github.com"]})
+    assert agental.secrets.delete("GITHUB_TOKEN").templates == ["tpl_0000000000000002"]
+    assert (script.sent[3].method, script.sent[3].url.path) == ("DELETE", "/v1/secrets/GITHUB_TOKEN")
+
+    made = agental.templates.get("tpl_0000000000000002")
+    assert made.secrets.use("GITHUB_TOKEN").used_by.templates == ["tpl_0000000000000002"]
+    assert (script.sent[5].method, script.sent[5].url.path) == ("PUT", "/v1/templates/tpl_0000000000000002/secrets/GITHUB_TOKEN")
+    made.secrets.unuse("GITHUB_TOKEN")
+    assert (script.sent[6].method, script.sent[6].url.path) == ("DELETE", "/v1/templates/tpl_0000000000000002/secrets/GITHUB_TOKEN")

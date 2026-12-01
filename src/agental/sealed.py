@@ -24,16 +24,18 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+from .errors import AgentalError
+
 SEALED_SUITE = "x25519-hkdf-sha256-aes256gcm"
 """The one suite envelopes are sealed with."""
 
 SEALED_PURPOSES = ("variable", "tailscale-oauth")
 """The uses a value can be sealed for: a box uses it for that alone."""
 
-ROOT_PUBLIC_KEYS: Sequence[str] = ()
-"""The public halves of the root key Ian keeps offline, base64url, as raw Ed25519 keys. A sealing
-key is trusted only when one of them signed it. Empty until the root key is made, so until then
-every sealing key is refused and nothing can be sealed."""
+ROOT_PUBLIC_KEYS: Sequence[str] = ("jNdFf3FKdbFQ5J-1e_NE7ZzuaNPRdci-mzlGj384Rmw",)
+"""The public halves of the root key Ian keeps offline, base64url, as raw Ed25519 keys: made on
+2026-12-01, as deploy/box/hidden-proxy/root-key.pub has it. A sealing key is trusted only when
+one of them signed it."""
 
 _KEM_ID = 0x0020
 _KDF_ID = 0x0001
@@ -63,7 +65,7 @@ class SealedEnvelope(TypedDict):
     ct: str
 
 
-class SealingError(Exception):
+class SealingError(AgentalError):
     """A key or a secret could not be sealed to; nothing was sealed."""
 
 

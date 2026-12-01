@@ -452,6 +452,38 @@ class PlainVariable:
 
 
 @dataclass
+class SecretUsers:
+    """The templates and sandboxes that use one of the account's secrets, by id."""
+
+    templates: list[str]
+    sandboxes: list[str]
+
+
+@dataclass
+class SecretRefusal:
+    """A running sandbox whose server did not open one of the account's secrets: it sends the stand-in as it is."""
+
+    sandbox_id: str
+    why: str
+
+
+@dataclass
+class AccountSecret:
+    """One of the account's secrets, as the API keeps it: never its value, which it cannot read."""
+
+    #: The variable the commands of a template or sandbox that uses it see.
+    name: str
+    #: The hosts its value goes to, over HTTPS.
+    hosts: list[str]
+    #: The ids of the keys it is sealed to.
+    sealed_to: list[str]
+    used_by: SecretUsers
+    refused: list[SecretRefusal]
+    created_at: str
+    updated_at: str
+
+
+@dataclass
 class HiddenVariable:
     """A variable kept out of the sandbox. Its value is never given back, to its owner or anyone.
 
@@ -1574,6 +1606,22 @@ class Usage:
 
 
 @dataclass
+class UsageTotal:
+    """The totals of Usage and nothing else, the same size however many sandboxes ran: GET /v1/usage/total."""
+
+    since: str
+    until: str
+    seconds: int
+    list_cost_micros: int
+    stopped: StoppedUsage
+    snapshots: SnapshotsUsage
+    mail: MailUsage
+    currency: str
+    cost: None
+    billing: str
+
+
+@dataclass
 class UsageDays:
     """Usage by UTC day and nothing else, as Usage's days, and the snapshots kept: GET /v1/usage/days."""
 
@@ -2248,6 +2296,36 @@ class RunsOnWaitingJob:
 
 
 @dataclass
+class RunsOnWaitsByReason:
+    """How many of a repository's jobs last waited for one reason, and for how long in all."""
+
+    #: pool_full (a bigger pool would have started them sooner), no_room (agental's servers were full), another wait reason,
+    #: or None: no runner was refused, and the time went on the sandbox starting.
+    reason: str | None
+    jobs: int
+    #: Their waits added up, in seconds.
+    seconds: int
+
+
+@dataclass
+class RunsOnWaits:
+    """How a repository's jobs waited for a runner over the last 7 days, or the shorter history the organization keeps."""
+
+    #: The start of the stretch.
+    since: str
+    #: Its jobs heard of since then.
+    jobs: int
+    #: Of those, the ones that waited longer than 60 seconds from queued to running.
+    waited: int
+    #: Those waits added up, in seconds.
+    waited_seconds: int
+    #: The longest of them, in seconds.
+    longest_seconds: int
+    #: The waits by reason, the longest in all first.
+    by_reason: list[RunsOnWaitsByReason]
+
+
+@dataclass
 class RunsOnRepository:
     """A repository's runs-on pool: how many sandboxes of each size it keeps, the template they are made on, and the ones it has."""
 
@@ -2262,6 +2340,8 @@ class RunsOnRepository:
     size: str | None = None
     #: Its jobs refused a runner so far, the oldest first. None from an API older than that.
     waiting: list[RunsOnWaitingJob] | None = None
+    #: How its jobs waited for a runner over the last 7 days. None from an API older than that.
+    waits: RunsOnWaits | None = None
 
 
 @dataclass
@@ -2315,6 +2395,31 @@ class RunsOnJobs:
     #: Whether GitHub Actions jobs run on sandboxes here.
     available: bool
     jobs: list[RunsOnJob]
+
+
+@dataclass
+class RepositoryUsage:
+    """What the sandboxes of one repository's GitHub Actions jobs came to in a window."""
+
+    #: owner/name, as GitHub writes it. None for the sandboxes no repository is known for.
+    repository: str | None
+    sandboxes: int
+    seconds: int
+    list_cost_micros: int
+    stopped_seconds: int
+    stopped_list_cost_micros: int
+
+
+@dataclass
+class RunsOnUsage:
+    """What the sandboxes GitHub Actions jobs ran on came to, by repository, the costliest first: GET /v1/runs-on/usage."""
+
+    since: str
+    until: str
+    repositories: list[RepositoryUsage]
+    currency: str
+    cost: None
+    billing: str
 
 
 @dataclass

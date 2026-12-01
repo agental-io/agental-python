@@ -19,11 +19,13 @@ from websockets.sync.client import ClientConnection
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.typing import Subprotocol
 
-from . import _core, _ws
+from . import _core, _ws, sealed
 from ._core import Answer, Call, Sleep, Steps
 from ._version import __version__
 from .errors import AgentalConnectionError, AgentalError, ApiError
 from .models import (
+    AccountSecret,
+    SecretUsers,
     AccountEmail,
     ApiKey,
     ApiKeyAction,
@@ -119,6 +121,7 @@ from .models import (
     ClaudeConnection,
     ClaudeSession,
     RunsOnJobs,
+    RunsOnUsage,
     RunsOnRepositories,
     RunsOnRepository,
     RunsOnSandbox,
@@ -131,6 +134,7 @@ from .models import (
     TerminalExit,
     Usage,
     UsageDays,
+    UsageTotal,
     Webhook,
     build,
     json_of,
@@ -1083,6 +1087,16 @@ class Secrets:
     def delete(self, name: str) -> None:
         self._http.run(_core.one(Call("DELETE", self._variable(name))))
 
+    def use(self, name: str) -> AccountSecret:
+        """Uses one of the account's secrets (Agental.secrets.set): its commands see a stand-in
+        under the secret's name, and the proxy on its server puts the value in on HTTPS requests
+        to its hosts. Refused with name_taken where a variable of its own has the name."""
+        return build(AccountSecret, self._http.run(_core.one(Call("PUT", f"{self._path}/{quote(name, safe='')}", replay=True))))
+
+    def unuse(self, name: str) -> None:
+        """Stops using one of the account's secrets. The secret is kept."""
+        self._http.run(_core.one(Call("DELETE", f"{self._path}/{quote(name, safe='')}")))
+
     def files(self) -> list[str]:
         """The paths of the files, relative to the work folder."""
         body = self._http.run(_core.one(Call("GET", f"{self._path}/files", replay=True)))
@@ -1100,6 +1114,76 @@ class Secrets:
     def delete_file(self, path: str) -> None:
         """Stops writing a file. A copy already written to a sandbox's disk stays there."""
         self._http.run(_core.one(Call("DELETE", f"{self._path}/files", query={"path": path})))
+
+
+_SHORTEST_SECRET = 8
+"""The least a secret's value may hold: the API cannot check a sealed one, so it is checked here."""
+
+
+class AccountSecrets:
+    """The account's secrets (docs/sealed-secrets.md): values sealed here, before they are sent,
+    to a key only agental's servers hold, so that the API keeps them and can never read them back.
+    A template or a sandbox uses one with its secrets' use(): its commands see a stand-in, and the
+    proxy on its server puts the value in on HTTPS requests to the secret's hosts, and nowhere else.
+
+    Before sealing, the key the API publishes is checked against agental's root key built into
+    this package: one it did not sign is refused, whatever the API says.
+    """
+
+    def __init__(self, http: _Http, roots: Sequence[str] = sealed.ROOT_PUBLIC_KEYS) -> None:
+        self._http = http
+        self._roots = roots
+
+    def _path(self, name: str) -> str:
+        return f"/v1/secrets/{quote(name, safe='')}"
+
+    def list(self) -> builtins.list[AccountSecret]:
+        body = self._http.run(_core.one(Call("GET", "/v1/secrets", replay=True)))
+        return [build(AccountSecret, each) for each in body["secrets"]]
+
+    def get(self, name: str) -> AccountSecret:
+        return build(AccountSecret, self._http.run(_core.one(Call("GET", self._path(name), replay=True))))
+
+    def set(self, name: str, value: str, *, hosts: builtins.list[str]) -> AccountSecret:
+        """Seals value here and keeps it as the secret name, going to hosts: a new secret, or a
+        new value and hosts for one there is. Hosts are names such as "api.github.com", or
+        "*.example.com", 1 to 10. The value is at least 8 characters."""
+        if len(value) < _SHORTEST_SECRET:
+            raise AgentalError(f"{name}'s value is {len(value)} characters: a secret is at least {_SHORTEST_SECRET}, and the API cannot check a sealed one.")
+        # Sealed as the API keeps them: a host sealed as " API.github.com" would never match the table's.
+        kept_hosts = list(dict.fromkeys(host.strip().lower() for host in hosts if host.strip()))
+        envelopes = self._seal_for(name, value, kept_hosts)
+        try:
+            body = self._http.run(_core.one(Call("POST", "/v1/secrets", body={"name": name, "hosts": kept_hosts, "sealed": envelopes})))
+        except ApiError as error:
+            if error.code != "secret_exists":
+                raise
+            body = self._http.run(_core.one(Call("PUT", self._path(name), body={"hosts": kept_hosts, "sealed": envelopes}, replay=True)))
+        return build(AccountSecret, body)
+
+    def narrow_hosts(self, name: str, hosts: builtins.list[str]) -> AccountSecret:
+        """Narrows the hosts a secret goes to, without its value: each has to be one it goes to
+        now, or under one of its wildcards. A new one is refused with hosts_widened, and needs set()."""
+        return build(AccountSecret, self._http.run(_core.one(Call("PUT", self._path(name), body={"hosts": list(hosts)}, replay=True))))
+
+    def delete(self, name: str) -> SecretUsers:
+        """Deletes a secret, and takes it off every template and sandbox that used it, which it gives."""
+        body = self._http.run(_core.one(Call("DELETE", self._path(name))))
+        return build(SecretUsers, body["usedBy"])
+
+    def _seal_for(self, name: str, value: str, hosts: Sequence[str]) -> builtins.list[sealed.SealedEnvelope]:
+        """Seals the value to every key of agental's servers the API publishes, each checked against the root key first."""
+        keys = (self._http.run(_core.one(Call("GET", "/v1/secrets/key", replay=True))))["keys"]
+        mine = [key for key in keys if key.get("owner") == "agental"]
+        if not mine:
+            raise AgentalError("The API publishes no key of agental's servers yet, so nothing can be sealed.")
+        # The organization a value is sealed for is the API's word (docs/sealed-secrets.md, "Use without reading").
+        org = str((self._http.run(_core.one(Call("GET", "/v1/me", replay=True)))).get("activeOrganizationId") or "")
+        if not org:
+            raise AgentalError("The API did not say which organization this key acts in, so nothing could be sealed for it.")
+        for key in mine:
+            sealed.verify_sealing_key(key, self._roots)
+        return [sealed.seal(key, value, hosts, org, name, purpose="variable", roots=self._roots) for key in mine]
 
 
 class Template:
@@ -2910,6 +2994,8 @@ class Agental:
         self.templates = Templates(self._http)
         #: The account's API keys: what each may do, which sandboxes and templates it reaches, until when, and from where.
         self.api_keys = ApiKeys(self._http)
+        #: The account's secrets, sealed here before they are sent so that only agental's servers can open them: templates and sandboxes use them.
+        self.secrets = AccountSecrets(self._http)
         #: The organizations the key's person is in, and the members and invites of a team.
         self.organizations = Organizations(self._http)
         #: Bulk actions on many sandboxes at once: a preview fixes the set, an action acts on exactly it.
@@ -3122,16 +3208,37 @@ class Agental:
         return build(EgressAccount, self._http.run(_core.one(Call("PUT", "/v1/egress/budget", body=body, replay=True))))
 
     def usage(
-        self, *, since: str | datetime | None = None, until: str | datetime | None = None, api_key_id: str | Sequence[str] | None = None
+        self,
+        *,
+        since: str | datetime | None = None,
+        until: str | datetime | None = None,
+        api_key_id: str | Sequence[str] | None = None,
+        sandbox_id: str | Sequence[str] | None = None,
     ) -> Usage:
         """Running time and what it comes to at the list price, by sandbox, by key, by day and by hour, and the mail of the same window.
 
         With api_key_id, one key or several, only the sandboxes those keys made, "console"
-        standing for those made in the console: the keys stay the whole account's.
+        standing for those made in the console: the keys stay the whole account's. With
+        sandbox_id, one sandbox or several (at most 500), only those sandboxes, keys and
+        members included. On a busy account it has a line for every sandbox that ran:
+        usage_total() gives the totals alone.
+        """
+        keys = api_key_id if api_key_id is None or isinstance(api_key_id, str) else ",".join(api_key_id)
+        sandboxes = sandbox_id if sandbox_id is None or isinstance(sandbox_id, str) else ",".join(sandbox_id)
+        query = {"since": _core.iso(since), "until": _core.iso(until), "apiKeyId": keys, "sandboxId": sandboxes}
+        return build(Usage, self._http.run(_core.one(Call("GET", "/v1/usage", query=query, replay=True))))
+
+    def usage_total(
+        self, *, since: str | datetime | None = None, until: str | datetime | None = None, api_key_id: str | Sequence[str] | None = None
+    ) -> UsageTotal:
+        """The totals of usage() and nothing else, the same size however many sandboxes ran.
+
+        Running time and its list cost, with stopped time, snapshots and mail. Without since,
+        this UTC month to date. With api_key_id, as usage() narrows.
         """
         keys = api_key_id if api_key_id is None or isinstance(api_key_id, str) else ",".join(api_key_id)
         query = {"since": _core.iso(since), "until": _core.iso(until), "apiKeyId": keys}
-        return build(Usage, self._http.run(_core.one(Call("GET", "/v1/usage", query=query, replay=True))))
+        return build(UsageTotal, self._http.run(_core.one(Call("GET", "/v1/usage/total", query=query, replay=True))))
 
     def usage_by_day(self, *, since: str | datetime | None = None, until: str | datetime | None = None) -> UsageDays:
         """Usage by UTC day and nothing else, and the snapshots kept.
@@ -3291,6 +3398,15 @@ class Agental:
         """
         query = {key: str(value) for key, value in {"repository": repository, "since": since, "limit": limit}.items() if value is not None}
         return build(RunsOnJobs, self._http.run(_core.one(Call("GET", "/v1/runs-on/jobs", query=query or None, replay=True))))
+
+    def runs_on_usage(self, *, since: str | datetime | None = None, until: str | datetime | None = None) -> RunsOnUsage:
+        """What the sandboxes GitHub Actions jobs ran on came to, by repository, the costliest first.
+
+        Running time and its list cost, with stopped time beside it. Without since, this UTC
+        month to date.
+        """
+        query = {"since": _core.iso(since), "until": _core.iso(until)}
+        return build(RunsOnUsage, self._http.run(_core.one(Call("GET", "/v1/runs-on/usage", query=query, replay=True))))
 
     def reset_runs_on_repository(self, repository: str) -> None:
         """Puts a repository's pool back to the defaults. Its sandboxes are kept. When it has no settings it raises an ApiError with the status 404."""

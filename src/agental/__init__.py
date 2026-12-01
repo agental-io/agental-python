@@ -11,6 +11,7 @@ AsyncAgental is the same client for asyncio.
 """
 
 from ._async import (
+    AsyncAccountSecrets,
     AsyncAgental,
     AsyncApiKeys,
     AsyncBrowser,
@@ -36,6 +37,7 @@ from ._async import (
     AsyncTemplates,
 )
 from ._sync import (
+    AccountSecrets,
     Agental,
     ApiKeys,
     Browser,
@@ -63,6 +65,9 @@ from ._sync import (
 from ._version import __version__ as __version__
 from .errors import AgentalConnectionError, AgentalError, AgentSilentError, AgentalTimeoutError, ApiError, BURST_REFUSALS, ProxyError
 from .models import (
+    AccountSecret,
+    SecretRefusal,
+    SecretUsers,
     AccountEmail,
     AccountMailUsage,
     ApiKey,
@@ -223,10 +228,14 @@ from .models import (
     ClaudeSession,
     RunsOnJob,
     RunsOnJobs,
+    RunsOnUsage,
+    RepositoryUsage,
     RunsOnRepositories,
     RunsOnRepository,
     RunsOnSandbox,
     RunsOnWaitingJob,
+    RunsOnWaitsByReason,
+    RunsOnWaits,
     TemplateApplied,
     TemplateInfo,
     TemplateNetwork,
@@ -240,6 +249,7 @@ from .models import (
     TopUpRange,
     Usage,
     UsageDays,
+    UsageTotal,
     UsageByDay,
     UsageByHour,
     UsageByKey,
@@ -264,6 +274,7 @@ from .models import (
     ServerState,
     ServerToJoin,
 )
+from .sealed import SealingError
 from .webhooks import verify_webhook
 
 __all__ = [
@@ -295,6 +306,12 @@ __all__ = [
     "AsyncBulkActions",
     "AsyncSandboxPage",
     "AsyncSecrets",
+    "AsyncAccountSecrets",
+    "SealingError",
+    "AccountSecrets",
+    "AccountSecret",
+    "SecretRefusal",
+    "SecretUsers",
     "AsyncSnapshots",
     "AsyncJobs",
     "AsyncJobTriggers",
@@ -479,10 +496,14 @@ __all__ = [
     "ClaudeSession",
     "RunsOnJob",
     "RunsOnJobs",
+    "RunsOnUsage",
+    "RepositoryUsage",
     "RunsOnRepositories",
     "RunsOnRepository",
     "RunsOnSandbox",
     "RunsOnWaitingJob",
+    "RunsOnWaitsByReason",
+    "RunsOnWaits",
     "Template",
     "TemplateApplied",
     "TemplateInfo",
@@ -497,6 +518,7 @@ __all__ = [
     "TopUpRange",
     "Usage",
     "UsageDays",
+    "UsageTotal",
     "UsageByDay",
     "UsageByHour",
     "UsageByKey",

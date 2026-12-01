@@ -438,29 +438,28 @@ Values are read one at a time with `secrets.get(name)` and `secrets.read_file(pa
 
 ## Keep a secret out of the sandbox
 
-An agent can use a key without being able to read it. Set a variable with the hosts it is for, and it is kept out of the sandbox: its commands see a stand-in in its place, and when an HTTPS request leaves the sandbox for one of those hosts, the proxy on its server puts the value in place of the stand-in. Sent anywhere else, the stand-in is worth nothing.
+An agent can use a key without being able to read it. Keep it as one of the account's secrets, with the hosts it is for, and have a template or a sandbox use it: its commands see a stand-in in its place, and when an HTTPS request leaves the sandbox for one of those hosts, the proxy on its server puts the value in place of the stand-in. Sent anywhere else, the stand-in is worth nothing.
+
+The value is sealed here, before it is sent, to a key only agental's servers hold: the API keeps it and can never read it back. The SDK checks that key against agental's root key built into it first, and refuses one the root key did not sign, whatever the API says.
 
 ```python
-from agental import HiddenVariable
-
-kept = template.secrets.set("GITHUB_TOKEN", os.environ["GITHUB_TOKEN"], hosts=["api.github.com", "github.com"])
-print(kept.stand_in)  # agental_hidden_..., what $GITHUB_TOKEN is in the sandbox
+agental.secrets.set("GITHUB_TOKEN", os.environ["GITHUB_TOKEN"], hosts=["api.github.com", "github.com"])
+template.secrets.use("GITHUB_TOKEN")  # or sandbox.secrets.use(...) for one sandbox
 template.apply()  # the running sandboxes on it take it now
 
-# The request carries the stand-in out of the sandbox, and api.github.com is sent the token.
+# $GITHUB_TOKEN is a stand-in in the sandbox: the request carries it out, and api.github.com is sent the token.
 sandbox.exec('curl -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user')
 
 # Fewer hosts, without sending the value again. A new host needs set() with the value.
-template.secrets.set_hosts("GITHUB_TOKEN", ["api.github.com"])
+agental.secrets.narrow_hosts("GITHUB_TOKEN", ["api.github.com"])
 
-variable = template.secrets.variable("GITHUB_TOKEN")
-if isinstance(variable, HiddenVariable):
-    print(variable.hosts, variable.stand_in)
-else:
-    print(variable.value)
+secret = agental.secrets.get("GITHUB_TOKEN")
+print(secret.hosts, secret.used_by, secret.refused)
 ```
 
-The value is never given back, to you or anyone: `variable(name)` gives a kept-out variable as a `HiddenVariable`, with its hosts and stand-in, and a plain one as a `PlainVariable`, with its value. `get(name)` raises an `AgentalError` for one kept out, and `hidden()` names the variables kept out. The stand-in stays the same when the value is replaced, so a file that holds it keeps working. Set again without hosts, a variable is plain, and its commands read its value: give its hosts each time you replace one. A host is a name such as `api.github.com`, or `*.example.com` for every name under `example.com`, with no scheme, port or path, and a variable has 1 to 10 of them. A name on the Public Suffix List, such as `github.io`, is refused, and so is a wildcard over one, such as `*.com`: each raises an `ApiError` with the code `invalid_host`. Hosts do not open the template's outbound rule. `agental.policy().hidden_variables` says whether variables can be kept out where you are: where they cannot, setting one with hosts raises an `ApiError` with the code `hidden_variables_unavailable`.
+Setting it again replaces its value everywhere it is used. A value is at least 8 characters. A host is a name such as `api.github.com`, or `*.example.com` for every name under `example.com`, with no scheme, port or path, and a secret has 1 to 10 of them; a name on the Public Suffix List, such as `github.io`, is refused, and so is a wildcard over one. Hosts do not open the template's outbound rule. `refused` names the running sandboxes whose server could not open it, and why: they send the stand-in as it is. `template.secrets.unuse(name)` stops using one, and `agental.secrets.delete(name)` deletes it, from everything that used it.
+
+`template.secrets.set(name, value, hosts=[...])`, which sends the value as it is, still works until a release refuses it, and is not sealed: use `agental.secrets` for anything new.
 
 ## Decide what it may reach
 
