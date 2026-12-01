@@ -1384,6 +1384,11 @@ class AsyncSandbox:
         return self.info.pending_size
 
     @property
+    def egress_address(self) -> str | None:
+        """The IPv4 address its connections to the internet leave from, as last read while it ran: None when it is not running or that is not known."""
+        return self.info.egress_address
+
+    @property
     def status(self) -> str:
         """As it was last read: running, stopped, or on its way to one of them."""
         return self.info.status

@@ -92,6 +92,7 @@
         ],
         "org": "org_0123456789abcdef",
         "name": "GITHUB_TOKEN",
+        "purpose": "variable",
         "sealedAt": "2026-11-30T12:00:00.000Z"
       },
       "sealingKey": "key",
@@ -104,7 +105,7 @@
         "kid": "sk_aaa8fff703b50b2297f4f6e1",
         "suite": "x25519-hkdf-sha256-aes256gcm",
         "enc": "YFpyXSpK3-6xop4X7dYhwbdZPujNvESsbEq24vgF0jw",
-        "ct": "nzUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4hpgjO4r900S4sNr8eif3HRBdl6INgRC5_hwfGEzR3FVCn6SPjXP70oTbbsOWLXA1gadZfM"
+        "ct": "nzUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4QpzkOQ80xsK-pc4s7PIkykVeUGaEVARsa0kByUhU2NXChaGbmJphrXV8SAvW3ZngsWJpB6hyEKZQCZclJhhf2NcmAy8gDPMW8Q"
       }
     },
     {
@@ -115,6 +116,7 @@
         ],
         "org": "org_fedcba9876543210",
         "name": "ANTHROPIC_API_KEY",
+        "purpose": "variable",
         "sealedAt": "2026-11-30T12:00:01.000Z"
       },
       "sealingKey": "key",
@@ -127,7 +129,31 @@
         "kid": "sk_aaa8fff703b50b2297f4f6e1",
         "suite": "x25519-hkdf-sha256-aes256gcm",
         "enc": "3CzKMejkO72R3_fkdcyjNH60eBB9W9dlq6SuSjDDXUQ",
-        "ct": "T0KZoX04ipolNftKyTW9D3IsqS3_P-j0tZ_lANbK48nVFlEDv5Lzhr1SC_bJwqHMCHNye75ObUiMXy-RSpKfRTJogga1dLjDVdjUEEVxK_yQYRVBO7XxIiErECSnGZG3xLrTQSyPyqYjG-Jg1HRJqggiw6SIZV8IQA-E9-rBIui-kIjonFq8IVVm5aV8h_laG9IrF1UX-ZbtvcuSjcx2bi--tOHiXHjWBCf8Gv7fOdsX0PwfJ9ecAqsAkScGl-Krzchf"
+        "ct": "T0KZoX04ipolNftKyTW9D3IsqS3_P-j0tZ_lANbK48nVFlEDv5Lzhr1SC_bJwqHMCHNye75ObUiMXy-RSpKfRTJogga1dLjDVdjUEEVxK_yQYRVBO7XxIiErECSnGZG3xLrTQSyPyqYjG-Jg1HRJqggiw6SIZV8IQA-E9-rBIui-kIjonFq8IVVm5aV8h_pKCM4hAHFB4Y657onJ2oMrOiChpsa2Dy6DUFy4CerNO9t_xKz1fyXr3YGIz-yKf60LqfOCIvuifRwqPV4-oiNDYbZ90wUa8EKe"
+      }
+    },
+    {
+      "secret": {
+        "value": "tskey-client-example0123456789",
+        "hosts": [
+          "api.tailscale.com"
+        ],
+        "org": "org_0123456789abcdef",
+        "name": "TAILSCALE_OAUTH",
+        "purpose": "tailscale-oauth",
+        "sealedAt": "2026-12-01T12:00:00.000Z"
+      },
+      "sealingKey": "key",
+      "ephemeral": {
+        "privateKey": "4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8",
+        "publicKey": "c2hF1U6H3gnWuxFKpwQsUKSgFb2ZAdGgAm9ZVlM6FRk"
+      },
+      "envelope": {
+        "v": 1,
+        "kid": "sk_aaa8fff703b50b2297f4f6e1",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "enc": "c2hF1U6H3gnWuxFKpwQsUKSgFb2ZAdGgAm9ZVlM6FRk",
+        "ct": "sSS2HnY0ozVFkCI3rPaWArDqj6cAnFC2KGEC91hNgeQ3nz-9YISFt0q4MQI5W3LQ3lCd2usMt75UMPXBhu2Xn2dEWkwVYoxqJfDYn3ZJeDj6ti8nv7pahahhXb21hcH3jFLcpG9hOFMV6nmMAdObyPDs8X5t-8A3UiaZjK5H6hpd0NniQJjIEy5nRmdZTgrc3PDcXMDpheg4J7jnPuwo4E1T1mK9WFGdc4GARGgxMS4RuuFwjf9jM2mUvye2ZRL1EAYvrAaT5JsheMKIU-om8A"
       }
     },
     {
@@ -139,6 +165,7 @@
         ],
         "org": "org_0123456789abcdef",
         "name": "GITHUB_TOKEN",
+        "purpose": "variable",
         "sealedAt": "2026-11-30T12:00:00.000Z"
       },
       "sealingKey": "orgKey",
@@ -151,7 +178,7 @@
         "kid": "sk_4457134794559182226754e9",
         "suite": "x25519-hkdf-sha256-aes256gcm",
         "enc": "Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8",
-        "ct": "2iiUGPBwFHxMPztSNnX3K47eYIdQ7JJX6VwFL7jwSlEgGvK0aFD20qgEGMPhmMmD413c35NDJjHLtmHUGD8kvmOYdW7FzeABP53V4n-2-kPOYDk8xMBgLXfyiEmDuDnllIrbJXQDknidwnd8hyIjgWfNckxnWEzvyPPFHjG0TcyZp5guOWwheGw5VWNDUGVhxeGttv8fowsoTn2aSmvxDX6JBdLHrsXd8B9GYMRIowAT7RaUiVlAJTJgPdU"
+        "ct": "2iiUGPBwFHxMPztSNnX3K47eYIdQ7JJX6VwFL7jwSlEgGvK0aFD20qgEGMPhmMmD413c35NDJjHLtmHUGD8kvmOYdW7FzeABP53V4n-2-kPOYDk8xMBgLXfyiEmDuDnllIrbJXQDknidwnd8hyIjgWfNckxnWEzvyPPFHjG0TcyZp5guOWwhe3wqSWlUdDN53bX-9KRI7FZ8QWKIbT-iWyvdfpbVutff8HdSME87s3b0YjSCNb7ks9LQFCdsu4RrfIHU_qY_-9KWEZoiLY_X3R8"
       }
     }
   ],
@@ -163,7 +190,7 @@
         "kid": "sk_aaa8fff703b50b2297f4f6e1",
         "suite": "x25519-hkdf-sha256-aes256gcm",
         "enc": "YFpyXSpK3-6xop4X7dYhwbdZPujNvESsbEq24vgF0jw",
-        "ct": "nzUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4hpgjO4r900S4sNr8eif3HRBdl6INgRC5_hwfGEzR3FVCn6SPjXP70oTbbsOWLXA1gadZfM"
+        "ct": "nzUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4QpzkOQ80xsK-pc4s7PIkykVeUGaEVARsa0kByUhU2NXChaGbmJphrXV8SAvW3ZngsWJpB6hyEKZQCZclJhhf2NcmAy8gDPMW8Q"
       },
       "org": "org_fedcba9876543210",
       "name": "GITHUB_TOKEN"
@@ -175,7 +202,7 @@
         "kid": "sk_aaa8fff703b50b2297f4f6e1",
         "suite": "x25519-hkdf-sha256-aes256gcm",
         "enc": "YFpyXSpK3-6xop4X7dYhwbdZPujNvESsbEq24vgF0jw",
-        "ct": "nzUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4hpgjO4r900S4sNr8eif3HRBdl6INgRC5_hwfGEzR3FVCn6SPjXP70oTbbsOWLXA1gadZfM"
+        "ct": "nzUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4QpzkOQ80xsK-pc4s7PIkykVeUGaEVARsa0kByUhU2NXChaGbmJphrXV8SAvW3ZngsWJpB6hyEKZQCZclJhhf2NcmAy8gDPMW8Q"
       },
       "org": "org_0123456789abcdef",
       "name": "GH_TOKEN"
@@ -187,7 +214,7 @@
         "kid": "sk_aaa8fff703b50b2297f4f6e1",
         "suite": "x25519-hkdf-sha256-aes256gcm",
         "enc": "YFpyXSpK3-6xop4X7dYhwbdZPujNvESsbEq24vgF0jw",
-        "ct": "njUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4hpgjO4r900S4sNr8eif3HRBdl6INgRC5_hwfGEzR3FVCn6SPjXP70oTbbsOWLXA1gadZfM"
+        "ct": "njUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4QpzkOQ80xsK-pc4s7PIkykVeUGaEVARsa0kByUhU2NXChaGbmJphrXV8SAvW3ZngsWJpB6hyEKZQCZclJhhf2NcmAy8gDPMW8Q"
       },
       "org": "org_0123456789abcdef",
       "name": "GITHUB_TOKEN"
@@ -199,7 +226,7 @@
         "kid": "sk_aaa8fff703b50b2297f4f6e1",
         "suite": "x25519-hkdf-sha256-aes256gcm",
         "enc": "YVpyXSpK3-6xop4X7dYhwbdZPujNvESsbEq24vgF0jw",
-        "ct": "nzUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4hpgjO4r900S4sNr8eif3HRBdl6INgRC5_hwfGEzR3FVCn6SPjXP70oTbbsOWLXA1gadZfM"
+        "ct": "nzUjYaqCl6iHvqKJllcqicNpd2l8fBeB8nLARC6b9kxcWjh4Pph2UrT6fPi8NO88iCSv7VQKPlCIEwaYCpptaXzRsZft0YBz8tAsAsBs-ubGEr9BWdWk9Farso8wybKw936t9syReRzQ-jts_XyVsi7hi0gMz19oSX8cD8QDGklQ1i8fc8cb4QpzkOQ80xsK-pc4s7PIkykVeUGaEVARsa0kByUhU2NXChaGbmJphrXV8SAvW3ZngsWJpB6hyEKZQCZclJhhf2NcmAy8gDPMW8Q"
       },
       "org": "org_0123456789abcdef",
       "name": "GITHUB_TOKEN"
@@ -211,11 +238,24 @@
         "kid": "sk_4457134794559182226754e9",
         "suite": "x25519-hkdf-sha256-aes256gcm",
         "enc": "Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8",
-        "ct": "2iiUGPBwFHxMPztSNnX3K47eYIdQ7JJX6VwFL7jwSlEgGvK0aFD20qgEGMPhmMmD413c35NDJjHLtmHUGD8kvmOYdW7FzeABP53V4n-2-kPOYDk8xMBgLXfyiEmDuDnllIrbJXQDknidwnd8hyIjgWfNckxnWEzvyPPFHjG0TcyZp5guOWwheGw5VWNDUGVhxeGttv8fowsoTn2aSmvxDX6JBdLHrsXd8B9GYMRIowAT7RaUiVlAJTJgPdU"
+        "ct": "2iiUGPBwFHxMPztSNnX3K47eYIdQ7JJX6VwFL7jwSlEgGvK0aFD20qgEGMPhmMmD413c35NDJjHLtmHUGD8kvmOYdW7FzeABP53V4n-2-kPOYDk8xMBgLXfyiEmDuDnllIrbJXQDknidwnd8hyIjgWfNckxnWEzvyPPFHjG0TcyZp5guOWwhe3wqSWlUdDN53bX-9KRI7FZ8QWKIbT-iWyvdfpbVutff8HdSME87s3b0YjSCNb7ks9LQFCdsu4RrfIHU_qY_-9KWEZoiLY_X3R8"
       },
       "org": "org_0123456789abcdef",
       "name": "GITHUB_TOKEN",
       "recipient": "key"
+    },
+    {
+      "why": "sealed for another purpose",
+      "envelope": {
+        "v": 1,
+        "kid": "sk_aaa8fff703b50b2297f4f6e1",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "enc": "c2hF1U6H3gnWuxFKpwQsUKSgFb2ZAdGgAm9ZVlM6FRk",
+        "ct": "sSS2HnY0ozVFkCI3rPaWArDqj6cAnFC2KGEC91hNgeQ3nz-9YISFt0q4MQI5W3LQ3lCd2usMt75UMPXBhu2Xn2dEWkwVYoxqJfDYn3ZJeDj6ti8nv7pahahhXb21hcH3jFLcpG9hOFMV6nmMAdObyPDs8X5t-8A3UiaZjK5H6hpd0NniQJjIEy5nRmdZTgrc3PDcXMDpheg4J7jnPuwo4E1T1mK9WFGdc4GARGgxMS4RuuFwjf9jM2mUvye2ZRL1EAYvrAaT5JsheMKIU-om8A"
+      },
+      "org": "org_0123456789abcdef",
+      "name": "TAILSCALE_OAUTH",
+      "purpose": "variable"
     }
   ]
 }

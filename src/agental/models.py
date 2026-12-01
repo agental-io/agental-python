@@ -340,6 +340,8 @@ class SandboxInfo:
     memory_lost: str | None = None
     #: What it is doing, as last read: None when it is not running, not read yet, or metrics are not read here.
     activity: SandboxActivity | None = None
+    #: The IPv4 address its connections to the internet leave from while it runs. None when it is not running, not known yet, and from an API older than it.
+    egress_address: str | None = None
     #: The size its next start gives it, which resize() left waiting while it ran. None when none waits, and from an API older than it.
     pending_size: str | None = None
     #: Its spot settings, or None for a standard sandbox, and from an API older than it.

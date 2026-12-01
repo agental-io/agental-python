@@ -30,7 +30,7 @@ def test_sealing_with_the_vectors_one_time_keys_gives_the_vectors_envelopes_byte
     for case in VECTORS["sealed"]:
         s = case["secret"]
         envelope = seal_with_ephemeral_for_tests(
-            VECTORS["keys"][case["sealingKey"]], s["value"], s["hosts"], s["org"], s["name"], s["sealedAt"], case["ephemeral"]["privateKey"]
+            VECTORS["keys"][case["sealingKey"]], s["value"], s["hosts"], s["org"], s["name"], s["purpose"], s["sealedAt"], case["ephemeral"]["privateKey"]
         )
         assert envelope == case["envelope"]
 
@@ -94,3 +94,21 @@ def test_a_broken_value_a_host_string_or_a_key_that_is_not_base64url_is_refused_
         seal({**KEY, "publicKey": KEY["publicKey"] + "+"}, **secret_args(SECRET), roots=ROOTS)
     with pytest.raises(SealingError):
         seal({**KEY, "publicKey": "AQ!ID\nBA"}, **secret_args(SECRET), roots=ROOTS)
+
+
+def test_a_value_is_sealed_as_a_variable_unless_told_otherwise_and_never_for_an_unknown_purpose() -> None:
+    case = VECTORS["sealed"][0]
+    s = case["secret"]
+    assert s["purpose"] == "variable"
+    # The default is "variable": the same bytes as the vector, which names it.
+    import agental.sealed as sealed_module
+
+    default = sealed_module._seal_with(
+        VECTORS["keys"][case["sealingKey"]], s["value"], s["hosts"], s["org"], s["name"], "variable", s["sealedAt"],
+        sealed_module.X25519PrivateKey.from_private_bytes(sealed_module._from_b64(case["ephemeral"]["privateKey"])),
+    )
+    assert default == case["envelope"]
+    with pytest.raises(SealingError):
+        seal_with_ephemeral_for_tests(
+            VECTORS["keys"][case["sealingKey"]], s["value"], s["hosts"], s["org"], s["name"], "shell", s["sealedAt"], case["ephemeral"]["privateKey"]
+        )

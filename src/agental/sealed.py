@@ -27,6 +27,9 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 SEALED_SUITE = "x25519-hkdf-sha256-aes256gcm"
 """The one suite envelopes are sealed with."""
 
+SEALED_PURPOSES = ("variable", "tailscale-oauth")
+"""The uses a value can be sealed for: a box uses it for that alone."""
+
 ROOT_PUBLIC_KEYS: Sequence[str] = ()
 """The public halves of the root key Ian keeps offline, base64url, as raw Ed25519 keys. A sealing
 key is trusted only when one of them signed it. Empty until the root key is made, so until then
@@ -71,21 +74,26 @@ def seal(
     org: str,
     name: str,
     *,
+    purpose: str = "variable",
     sealed_at: Optional[str] = None,
     roots: Sequence[str] = ROOT_PUBLIC_KEYS,
 ) -> SealedEnvelope:
     """Seal a secret to a sealing key, after checking that the root key signed that key and that
-    the key may hold this organization's secrets. Raises SealingError otherwise."""
+    the key may hold this organization's secrets. Raises SealingError otherwise.
+
+    purpose is what the value is for, sealed with it: "variable", a sandbox's variable put in on
+    its hosts, or "tailscale-oauth", an organization's Tailscale OAuth client secret a box mints
+    node keys with. A box uses the value for that alone."""
     verify_sealing_key(key, roots)
-    return _seal_with(key, value, hosts, org, name, sealed_at, X25519PrivateKey.generate())
+    return _seal_with(key, value, hosts, org, name, purpose, sealed_at, X25519PrivateKey.generate())
 
 
 def seal_with_ephemeral_for_tests(
-    key: SealingKey, value: str, hosts: Sequence[str], org: str, name: str, sealed_at: str, ephemeral_private: str
+    key: SealingKey, value: str, hosts: Sequence[str], org: str, name: str, purpose: str, sealed_at: str, ephemeral_private: str
 ) -> SealedEnvelope:
     """Seal with a given one-time key, for the shared test vectors alone: a one-time key used twice
     gives away both values. Checks no signature; seal() does."""
-    return _seal_with(key, value, hosts, org, name, sealed_at, X25519PrivateKey.from_private_bytes(_from_b64(ephemeral_private)))
+    return _seal_with(key, value, hosts, org, name, purpose, sealed_at, X25519PrivateKey.from_private_bytes(_from_b64(ephemeral_private)))
 
 
 def verify_sealing_key(key: SealingKey, roots: Sequence[str] = ROOT_PUBLIC_KEYS) -> None:
@@ -137,6 +145,7 @@ def _seal_with(
     hosts: Sequence[str],
     org: str,
     name: str,
+    purpose: str,
     sealed_at: Optional[str],
     ephemeral: X25519PrivateKey,
 ) -> SealedEnvelope:
@@ -144,6 +153,8 @@ def _seal_with(
         raise SealingError(f"sealing key {key['kid']} holds {key['owner']}'s secrets, not {org}'s")
     if not org or not name:
         raise SealingError("a secret needs its organization and its name")
+    if purpose not in SEALED_PURPOSES:
+        raise SealingError(f"a secret is sealed for one of {', '.join(SEALED_PURPOSES)}, not {purpose}")
     if "\x00" in org or "\x00" in name:
         raise SealingError("an organization or a name cannot hold a NUL")
     if isinstance(hosts, str) or not hosts:
@@ -160,7 +171,7 @@ def _seal_with(
     # The same bytes as the TypeScript sealer's JSON.stringify, for the shared vectors.
     try:
         plaintext = json.dumps(
-            {"value": value, "hosts": list(hosts), "org": org, "name": name, "sealedAt": sealed_at},
+            {"value": value, "hosts": list(hosts), "org": org, "name": name, "purpose": purpose, "sealedAt": sealed_at},
             ensure_ascii=False,
             separators=(",", ":"),
         ).encode()
