@@ -1727,6 +1727,14 @@ class BurstQuote:
 
 
 @dataclass
+class RunningBySize:
+    """The part of running_mb that sandboxes of one size make."""
+
+    size: Size
+    running_mb: int
+
+
+@dataclass
 class BudgetMonth:
     """The month a budget is counted over, in UTC: the account's own billing month, which need not start on the 1st."""
 
@@ -1757,6 +1765,9 @@ class LimitsNow:
     free_burst_units: int
     #: The memory of its sandboxes running, being made or being started.
     running_mb: int
+    #: running_mb by size, the sizes with none left out: the same sandboxes counted the same way. None from an API
+    #: before it.
+    running_by_size: list[RunningBySize] | None
     #: running_units in megabytes: 2048 each.
     cap_mb: int
     #: free_burst_units in megabytes.
@@ -2674,6 +2685,8 @@ class Billing:
     stopped_micros: int = 0
     #: The part of used_micros that is snapshots past the free ones.
     snapshot_micros: int = 0
+    #: The part of used_micros that is buckets: $0.05 a GB a month of what each stores.
+    bucket_micros: int = 0
     #: What an earlier month ran past its plan and top-ups, taken from this month's credits first.
     carried_micros: int = 0
     #: True while the account must save a card, or buy a plan, before it uses agental: plans are enforced and it is
