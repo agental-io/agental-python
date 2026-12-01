@@ -251,6 +251,33 @@ except ApiError as error:
 
 Left out, a sandbox is made in the default region, or in the region of the snapshot it is made from. A full region raises an `ApiError` with the status 409 and the code `capacity_exceeded`, and the sandbox is not made anywhere else unless you named more than one region. `regions_with_room` says where it would fit now: create it again there.
 
+## Your own servers
+
+On the Enterprise plan, an organization's sandboxes can run on servers of its own. An owner or an admin adds one, runs the line it is given on it as root, and from then on a sandbox made in the region `own` runs there.
+
+```python
+added = agental.servers.add("rack-2 server-01")
+print(added.join.install_command)  # run it on the server, with the disk for sandboxes in place of /dev/DISK; shown this once
+
+agental.servers.list()  # each with its agent's state, its cores and what it holds
+agental.servers.get(added.server.id)
+agental.servers.readings(added.server.id, every_minutes=5)  # its memory, CPU and disk over the last 24 hours
+agental.servers.new_join_token(added.server.id)  # for one that has not joined: the old token stops working
+agental.servers.core_days("2026-11")  # its cores day by day, as they are billed
+
+agental.servers.drain(added.server.id)  # it takes no new sandbox; nothing on it is stopped
+agental.servers.remove(added.server.id)  # once it holds nothing; then run uninstall_command on it
+```
+
+A server that is lost for good, whose agent has been away for 24 hours, is drained and then said to be gone with `agental.servers.declare_gone(server_id, label=..., reason=...)`. That cannot be undone: its sandboxes are said lost. An API key needs no two-factor code; `add`, `new_join_token`, `declare_gone` and `remove` take one as `code=` for a person's signed-in session that has two-factor sign-in on.
+
+When your servers are full, a new sandbox that names no region can be made on agental's instead, as a hosted sandbox billed as one:
+
+```python
+agental.offload.set(True, over_percent=80)  # when none of your servers is under 80% used in memory, CPU or disk
+agental.offload.get()
+```
+
 ## When it stops
 
 A sandbox is stopped once it has run for its time limit since its last start, and its disk is kept. The limit is `ttl_seconds`, in seconds: give it when you make a sandbox, on a template's start, or later.

@@ -7,7 +7,7 @@ import base64
 import hashlib
 import hmac
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -2045,6 +2045,23 @@ def test_a_templates_start_sandboxes_and_apply_ask_for_what_the_api_needs() -> N
     assert refused.value.code == "template_in_use"
 
 
+def test_a_templates_region_and_spot_are_sent_when_given_none_takes_them_away_and_left_out_they_are_not_sent() -> None:
+    agental, script = scripted(
+        answer(200, template()),
+        answer(200, {"size": "small", "snapshotId": None, "ttlSeconds": None, "region": "us", "spot": {"onReclaim": "delete", "warnAt": 0.5}}),
+        answer(200, {"size": "small", "snapshotId": None, "ttlSeconds": None, "region": None, "spot": None}),
+        answer(200, {"size": "small", "snapshotId": None, "ttlSeconds": None, "region": None, "spot": None}),
+    )
+    made = agental.templates.get("tpl_0000000000000002")
+    placed = made.set_start("small", region="us", spot=Spot(on_reclaim="delete"))
+    assert (placed.region, placed.spot and placed.spot.on_reclaim) == ("us", "delete")
+    assert script.body(1) == {"size": "small", "region": "us", "spot": {"onReclaim": "delete"}}
+    made.set_start("small", region=None, spot=None)
+    assert script.body(2) == {"size": "small", "region": None, "spot": None}
+    made.set_start("small")
+    assert script.body(3) == {"size": "small"}
+
+
 def test_a_templates_start_is_sent_whole_with_ttl_seconds_when_it_is_given_and_without_when_it_is_left_out() -> None:
     start = "/v1/templates/tpl_0000000000000002/start"
     agental, script = scripted(
@@ -2198,6 +2215,192 @@ def test_a_webhook_is_turned_off_and_on_again_by_calls_of_their_own_and_says_whe
     assert (on.enabled, on.disabled_at, on.disabled_reason, on.enabled_at) == (True, None, None, "2026-11-23T08:00:00.000Z")
     assert script.body(1) == {"enabled": True}
     assert len(script.sent) == 2
+
+
+SERVER_ID = "box_0123456789abcdef"
+
+
+def server(**changes: Any) -> dict[str, Any]:
+    return {
+        "id": SERVER_ID,
+        "label": "rack-2 server-01",
+        "state": "held",
+        "agent": {"state": "waiting", "version": None, "lastSeenAt": None, "joinTokenExpiresAt": "2026-12-02T09:00:00.000Z"},
+        "publicAddress": None,
+        "cores": None,
+        "holds": {"creating": 0, "running": 0, "stopped": 0, "failed": 0, "withSnapshots": 0},
+        "addedAt": "2026-12-01T09:00:00.000Z",
+        **changes,
+    }
+
+
+def to_join(**changes: Any) -> dict[str, Any]:
+    return {"server": server(**changes), "join": {"token": "join_secret", "expiresAt": "2026-12-02T09:00:00.000Z", "installCommand": "(echo AGENTAL_JOIN_TOKEN=join_secret; curl -fsSL https://agental.io/server) | sudo bash -s -- --own-server --disk /dev/DISK"}}
+
+
+def test_an_organizations_own_servers_are_added_listed_read_drained_and_removed_by_calls_of_their_own() -> None:
+    agental, script = scripted(
+        answer(201, to_join()),
+        answer(200, {"servers": [server(state="open", cores=32, agent={"state": "online", "version": "0.2.23", "lastSeenAt": "2026-12-01T10:00:00.000Z", "joinTokenExpiresAt": None})]}),
+        answer(200, server()),
+        answer(200, to_join()),
+        answer(200, server(state="draining")),
+        answer(200, {"removed": True, "uninstallCommand": "sudo agental-agent uninstall"}),
+    )
+
+    # The token and install line are in the answer to the add, the one time they are given.
+    added = agental.servers.add("rack-2 server-01", code="123456")
+    assert (added.server.id, added.server.state, added.server.agent.state, added.join.token) == (SERVER_ID, "held", "waiting", "join_secret")
+    assert "/dev/DISK" in added.join.install_command
+    assert (script.sent[0].method, script.sent[0].url.path, script.body(0)) == ("POST", "/v1/servers", {"label": "rack-2 server-01", "code": "123456"})
+
+    listed = agental.servers.list()
+    assert [(each.label, each.cores, each.agent.version, each.holds.with_snapshots) for each in listed] == [("rack-2 server-01", 32, "0.2.23", 0)]
+    assert (script.sent[1].method, script.sent[1].url.path) == ("GET", "/v1/servers")
+
+    assert agental.servers.get(SERVER_ID).public_address is None
+    assert (script.sent[2].method, script.sent[2].url.path) == ("GET", f"/v1/servers/{SERVER_ID}")
+
+    # Without a two-factor code, nothing is sent as a body.
+    assert agental.servers.new_join_token(SERVER_ID).join.token == "join_secret"
+    assert (script.sent[3].method, script.sent[3].url.path, script.sent[3].content) == ("POST", f"/v1/servers/{SERVER_ID}/join-token", b"")
+
+    assert agental.servers.drain(SERVER_ID).state == "draining"
+    assert (script.sent[4].method, script.sent[4].url.path) == ("POST", f"/v1/servers/{SERVER_ID}/drain")
+
+    removed = agental.servers.remove(SERVER_ID, code="123456")
+    assert (removed.removed, removed.uninstall_command) == (True, "sudo agental-agent uninstall")
+    assert (script.sent[5].method, script.sent[5].url.path, script.body(5)) == ("DELETE", f"/v1/servers/{SERVER_ID}", {"code": "123456"})
+    assert len(script.sent) == 6
+
+
+def test_a_server_is_declared_gone_with_its_label_and_why_and_a_refusal_says_its_code() -> None:
+    agental, script = scripted(
+        answer(200, {"gone": True, "sandboxesWaiting": 3}),
+        refusal(409, "box_not_lost"),
+    )
+
+    gone = agental.servers.declare_gone(SERVER_ID, label="rack-2 server-01", reason="The machine's motherboard failed.")
+    assert (gone.gone, gone.sandboxes_waiting) == (True, 3)
+    assert (script.sent[0].method, script.sent[0].url.path, script.body(0)) == (
+        "POST",
+        f"/v1/servers/{SERVER_ID}/declare-gone",
+        {"label": "rack-2 server-01", "reason": "The machine's motherboard failed."},
+    )
+
+    # A server whose agent was heard from in the last 24 hours is not lost.
+    with pytest.raises(ApiError) as refused:
+        agental.servers.declare_gone(SERVER_ID, label="rack-2 server-01", reason="The machine's motherboard failed.")
+    assert (refused.value.status, refused.value.code) == (409, "box_not_lost")
+    assert len(script.sent) == 2
+
+
+def test_a_servers_readings_send_only_the_window_asked_for_and_a_point_it_was_away_has_no_percents() -> None:
+    readings = {
+        "since": "2026-12-01T00:00:00.000Z",
+        "until": "2026-12-01T00:10:00.000Z",
+        "everyMinutes": 5,
+        "readings": [
+            {"from": "2026-12-01T00:00:00.000Z", "minutesRead": 5, "memoryUsedPercent": 41.5, "cpuBusyPercent": 12.0, "diskUsedPercent": 7.25},
+            {"from": "2026-12-01T00:05:00.000Z", "minutesRead": 0, "memoryUsedPercent": None, "cpuBusyPercent": None, "diskUsedPercent": None},
+        ],
+    }
+    agental, script = scripted(answer(200, readings), answer(200, readings), answer(200, readings))
+
+    read = agental.servers.readings(SERVER_ID, since=datetime(2026, 12, 1, tzinfo=timezone.utc), until="2026-12-01T00:10:00.000Z", every_minutes=5)
+    assert read.every_minutes == 5
+    assert [(each.from_, each.minutes_read, each.memory_used_percent) for each in read.readings] == [("2026-12-01T00:00:00.000Z", 5, 41.5), ("2026-12-01T00:05:00.000Z", 0, None)]
+    assert script.sent[0].url.path == f"/v1/servers/{SERVER_ID}/readings"
+    # The API takes only UTC, written with a Z.
+    assert dict(script.sent[0].url.params) == {"since": "2026-12-01T00:00:00Z", "until": "2026-12-01T00:10:00.000Z", "everyMinutes": "5"}
+
+    # A datetime in another zone is sent in UTC, and one with none is taken as UTC.
+    agental.servers.readings(SERVER_ID, since=datetime(2026, 12, 1, 2, tzinfo=timezone(timedelta(hours=2))), until=datetime(2026, 12, 1, 0, 10))
+    assert dict(script.sent[1].url.params) == {"since": "2026-12-01T00:00:00Z", "until": "2026-12-01T00:10:00Z"}
+
+    # Left out, the API chooses: the last 24 hours, at a point a minute.
+    agental.servers.readings(SERVER_ID)
+    assert dict(script.sent[2].url.params) == {}
+
+
+def test_what_changes_a_server_is_sent_once_and_a_drain_is_sent_again_when_its_answer_is_lost() -> None:
+    agental, script = scripted(
+        httpx.ConnectError("lost"),
+        httpx.ConnectError("lost"),
+        httpx.ConnectError("lost"),
+        httpx.ConnectError("lost"),
+        httpx.ConnectError("lost"),
+        answer(200, server(state="draining")),
+    )
+
+    # A second add would add a second server, and a second token would end the first one.
+    with pytest.raises(AgentalConnectionError):
+        agental.servers.add("rack-2 server-01")
+    with pytest.raises(AgentalConnectionError):
+        agental.servers.new_join_token(SERVER_ID)
+    with pytest.raises(AgentalConnectionError):
+        agental.servers.declare_gone(SERVER_ID, label="rack-2 server-01", reason="The machine's motherboard failed.")
+    with pytest.raises(AgentalConnectionError):
+        agental.servers.remove(SERVER_ID)
+    assert len(script.sent) == 4
+
+    # Draining a server twice does what draining it once does.
+    assert agental.servers.drain(SERVER_ID).state == "draining"
+    assert [request.url.path for request in script.sent[4:]] == [f"/v1/servers/{SERVER_ID}/drain"] * 2
+
+
+def test_core_days_are_read_for_the_month_running_now_or_the_month_asked_for() -> None:
+    month = {
+        "month": "2026-11",
+        "of": "subscription",
+        "fromDay": "2026-11-10",
+        "throughDay": "2026-12-09",
+        "days": [
+            {"day": "2026-11-10", "phase": "active", "cores": 48, "committedCores": 32, "extraCores": 16, "servers": [{"id": SERVER_ID, "label": "rack-2 server-01", "cores": 48}]},
+        ],
+        "coreDays": 48,
+        "extraCoreDays": 16,
+    }
+    agental, script = scripted(answer(200, month), answer(200, {**month, "of": "calendar"}))
+
+    now = agental.servers.core_days()
+    assert (now.of, now.from_day, now.through_day, now.core_days, now.extra_core_days) == ("subscription", "2026-11-10", "2026-12-09", 48, 16)
+    assert [(each.day, each.phase, each.committed_cores, each.extra_cores, each.servers[0].label) for each in now.days] == [("2026-11-10", "active", 32, 16, "rack-2 server-01")]
+    assert (script.sent[0].method, script.sent[0].url.path, dict(script.sent[0].url.params)) == ("GET", "/v1/core-days", {})
+
+    assert agental.servers.core_days("2026-11").of == "calendar"
+    assert dict(script.sent[1].url.params) == {"month": "2026-11"}
+
+
+def test_offload_is_read_and_set_and_over_percent_is_sent_only_when_it_is_given() -> None:
+    agental, script = scripted(
+        answer(200, {"enabled": False, "overPercent": 80}),
+        answer(200, {"enabled": True, "overPercent": 80}),
+        answer(200, {"enabled": True, "overPercent": 70}),
+    )
+
+    setting = agental.offload.get()
+    assert (setting.enabled, setting.over_percent) == (False, 80)
+    assert (script.sent[0].method, script.sent[0].url.path) == ("GET", "/v1/offload")
+
+    assert agental.offload.set(True).enabled is True
+    assert (script.sent[1].method, script.sent[1].url.path, script.body(1)) == ("PUT", "/v1/offload", {"enabled": True})
+
+    assert agental.offload.set(True, over_percent=70).over_percent == 70
+    assert script.body(2) == {"enabled": True, "overPercent": 70}
+    assert len(script.sent) == 3
+
+
+def test_the_async_client_reaches_servers_and_offload_as_the_waiting_one_does() -> None:
+    async def main() -> None:
+        script = Script(answer(200, {"servers": [server()]}), answer(200, {"enabled": True, "overPercent": 80}))
+        client = httpx.AsyncClient(transport=httpx.MockTransport(script))
+        async with AsyncAgental("key_test", base_url="https://api.test/", retry_delay=0, http_client=client) as agental:
+            assert [each.id for each in await agental.servers.list()] == [SERVER_ID]
+            assert (await agental.offload.get()).over_percent == 80
+        assert [request.url.path for request in script.sent] == ["/v1/servers", "/v1/offload"]
+
+    asyncio.run(main())
 
 
 def api_key(**changes: Any) -> dict[str, Any]:

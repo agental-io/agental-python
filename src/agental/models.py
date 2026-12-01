@@ -366,6 +366,16 @@ class SandboxAutoStop:
 
 
 @dataclass
+class TemplateSpot:
+    """The spot settings a template gives the sandboxes made from it."""
+
+    #: What is done when its room is taken back: "delete", or "stop" (its disk kept, never its memory).
+    on_reclaim: str
+    #: The chance of being stopped, 0 to 1, at which sandbox.reclaim_chance is sent.
+    warn_at: float
+
+
+@dataclass
 class TemplateStart:
     """What a sandbox made from a template starts as."""
 
@@ -376,6 +386,10 @@ class TemplateStart:
     ttl_seconds: int | None = None
     #: The image of yours it starts from, as my-app or my-app@7 for a pinned build; None for our own image, a snapshot, or an API older than it.
     image: str | None = None
+    #: The region it is made in when its create names none; None for the account's default, or an API older than it.
+    region: str | None = None
+    #: Its spot settings when its create says nothing of spot; None for a standard sandbox, or an API older than it.
+    spot: TemplateSpot | None = None
 
 
 @dataclass
@@ -2808,3 +2822,167 @@ class BillingDetails:
     """Who the account's invoices are made out to, or None before it has bought anything."""
 
     details: BillingContact | None
+
+
+#: Where one of an organization's own servers stands in placement. open: it takes new sandboxes.
+#: held: it takes none yet, as a server just added. draining: it takes none and keeps what it has.
+#: evacuating: it takes none, and what it holds is being emptied off it.
+ServerState = Literal["open", "held", "draining", "evacuating"]
+
+
+@dataclass
+class ServerAgent:
+    """The agent on one of an organization's own servers: whether it has joined and is heard from."""
+
+    #: waiting: it has not joined. online: connected in the last minute. offline: neither.
+    state: Literal["waiting", "online", "offline"]
+    version: str | None
+    last_seen_at: str | None
+    #: When the join token it has not used yet stops working; None once it has joined.
+    join_token_expires_at: str | None
+
+
+@dataclass
+class ServerHolds:
+    """How many sandboxes a server holds, by how they stand."""
+
+    creating: int
+    running: int
+    stopped: int
+    failed: int
+    #: Machines kept on it for a snapshot.
+    with_snapshots: int
+
+
+@dataclass
+class Server:
+    """A server of an organization's own, on the Enterprise plan."""
+
+    id: str
+    #: The organization's own name for it, unique in the organization.
+    label: str
+    state: ServerState
+    agent: ServerAgent
+    public_address: str | None
+    #: The cores it is billed by: a count agreed with agental where there is one, else its
+    #: physical cores as counted when it joined (on x86 never fewer than half its CPUs). None
+    #: where neither is known, as before it has joined: it is then not billed.
+    cores: int | None
+    holds: ServerHolds
+    added_at: str
+
+
+@dataclass
+class ServerJoin:
+    """How a server joins: given once, when it is added or given a new token."""
+
+    #: The one-time token its agent joins with.
+    token: str
+    expires_at: str
+    #: The line to run as root on the server, with the disk for sandboxes in place of /dev/DISK.
+    install_command: str
+
+
+@dataclass
+class ServerToJoin:
+    """A server just added, or given a new join token, and how it joins: shown this once."""
+
+    server: Server
+    join: ServerJoin
+
+
+@dataclass
+class ServerReading:
+    """How used a server was over the minutes from from_ on."""
+
+    #: The start of the minutes this point covers.
+    from_: str
+    #: How many of them the server answered in. 0 is a server that was away.
+    minutes_read: int
+    memory_used_percent: float | None
+    cpu_busy_percent: float | None
+    disk_used_percent: float | None
+
+
+@dataclass
+class ServerReadings:
+    """How used a server was, over time, oldest first: what placement and offload go by."""
+
+    since: str
+    until: str
+    #: How many minutes a point covers: 1, 5, 15 or 60.
+    every_minutes: int
+    readings: list[ServerReading]
+
+
+@dataclass
+class ServerGone:
+    """A server said to be gone for good."""
+
+    gone: bool
+    #: Its sandboxes still being seen to, within a few minutes.
+    sandboxes_waiting: int
+
+
+@dataclass
+class ServerRemoved:
+    """A server removed. Run uninstall_command on it then: its disks are left as they are."""
+
+    removed: bool
+    uninstall_command: str
+
+
+@dataclass
+class CoreDayServer:
+    """A server joined on a day, and its cores."""
+
+    id: str
+    label: str
+    cores: int
+
+
+@dataclass
+class CoreDay:
+    """One day's cores of an organization's own servers, as they are billed. A server counts for every day it was joined at any moment of, online or not."""
+
+    #: The day, UTC.
+    day: str
+    #: Where the contract stood that day. Only an active day has a commitment and cores billed past it.
+    phase: Literal["none", "pilot", "active", "ended"]
+    #: The cores of the servers joined that day.
+    cores: int
+    #: The cores the contract commits to that day, billed every month whatever is joined.
+    committed_cores: int
+    #: The cores past the commitment, billed by the day.
+    extra_cores: int
+    servers: list[CoreDayServer]
+
+
+@dataclass
+class CoreDays:
+    """The cores of an organization's own servers, day by day for a month, oldest first. A day with no server joined is left out."""
+
+    #: The calendar month, as 2026-11, or for a subscription's month the calendar month its first day is in.
+    month: str
+    #: subscription: the cores subscription's month, the days its invoice counts. calendar: the 1st to the month's last day.
+    of: Literal["subscription", "calendar"]
+    #: The month's first day, UTC.
+    from_day: str
+    #: The month's last day, UTC.
+    through_day: str
+    days: list[CoreDay]
+    #: Every day's cores added up.
+    core_days: int
+    #: Every day's cores past the commitment added up.
+    extra_core_days: int
+
+
+@dataclass
+class OffloadSetting:
+    """Whether new sandboxes go to agental's servers when an organization's own are busy, and how busy that is."""
+
+    #: Whether a new sandbox that names no region is made on agental's servers when none of the
+    #: organization's own has room under over_percent. It is then a hosted sandbox, billed as one.
+    enabled: bool
+    #: How used a server of the organization's may be, in memory, CPU or disk, and still take a new sandbox while offload is on.
+    over_percent: int

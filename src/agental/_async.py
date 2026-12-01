@@ -9,7 +9,7 @@ import json
 import logging
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timezone
 from types import TracebackType
 from typing import Any, Literal, overload
 from urllib.parse import quote
@@ -44,6 +44,7 @@ from .models import (
     CommandOutputEvent,
     CreateApiKey,
     CreatedApiKey,
+    CoreDays,
     DataRetention,
     DesktopLink,
     DesktopScreenshot,
@@ -80,6 +81,7 @@ from .models import (
     Me,
     Member,
     MetricsAtMoment,
+    OffloadSetting,
     Organization,
     Outbound,
     PlainVariable,
@@ -101,6 +103,11 @@ from .models import (
     SecretVariable,
     SendEmail,
     SendEmailAttachment,
+    Server,
+    ServerGone,
+    ServerReadings,
+    ServerRemoved,
+    ServerToJoin,
     Size,
     Snapshot,
     SshKey,
@@ -1178,17 +1185,30 @@ class AsyncTemplate:
         """What a sandbox made from it starts as."""
         return build(TemplateStart, await self._http.run(_core.one(Call("GET", f"{self._path}/start", replay=True))))
 
-    async def set_start(self, size: Size, *, snapshot_id: str | None = _UNSET, ttl_seconds: int | None = _UNSET) -> TemplateStart:
+    async def set_start(
+        self,
+        size: Size,
+        *,
+        snapshot_id: str | None = _UNSET,
+        ttl_seconds: int | None = _UNSET,
+        region: str | None = _UNSET,
+        spot: Spot | None = _UNSET,
+    ) -> TemplateStart:
         """Sets what a sandbox made from it starts as, from now on.
 
         size is its size, snapshot_id the snapshot it starts from, and ttl_seconds how many
         seconds it runs after each start before it is stopped, 60 at the least. snapshot_id
         left out or None is a new machine. ttl_seconds left out stays as it was, and None is
         the deployment's default. One over max_ttl_seconds of policy() is refused with
-        ttl_too_long. Sandboxes made before keep their size, their disk and
-        their time limit.
+        ttl_too_long. region is where a sandbox made from it is made when its create names no
+        region: None is the account's default, and left out it stays as it was. spot, as
+        Spot(on_reclaim="delete"), makes sandboxes made from it spot unless their create says
+        otherwise: None makes standard ones, and left out it stays as it was. Sandboxes made
+        before keep their size, their disk, their time limit, their region and spot.
         """
-        body = {"size": size, **{key: value for key, value in (("snapshotId", snapshot_id), ("ttlSeconds", ttl_seconds)) if value is not _UNSET}}
+        body: dict[str, Any] = {"size": size, **{key: value for key, value in (("snapshotId", snapshot_id), ("ttlSeconds", ttl_seconds), ("region", region)) if value is not _UNSET}}
+        if spot is not _UNSET:
+            body["spot"] = None if spot is None else json_of(spot)
         start = build(TemplateStart, await self._http.run(_core.one(Call("PUT", f"{self._path}/start", body=body, replay=True))))
         self.info.start = start
         return start
@@ -1810,7 +1830,7 @@ class AsyncSandboxes:
         on_timeout: Literal["delete", "stop", "stop_with_memory"] | None = None,
         allow: list[str] | None = None,
         egress: Egress | None = None,
-        spot: Spot | None = None,
+        spot: Spot | None = _UNSET,
         ssh_keys: list[str] | None = None,
         tags: Sequence[str] | None = None,
         metadata: Mapping[str, str] | None = None,
@@ -1841,7 +1861,8 @@ class AsyncSandboxes:
         a spot sandbox, as Spot(on_reclaim="delete"): half the list price, in spare room taken
         back when a standard sandbox needs it, not counted in the plan's running count, and never
         keeping its memory at a stop. It raises ApiError spot_capacity_exceeded when no server in
-        the region has spare room now, and spot_needs_top_up before the account's first top-up. ssh_keys is OpenSSH
+        the region has spare room now, and spot_needs_top_up before the account's first top-up. Left out, it
+        is what its template's start says; None makes a standard sandbox whatever the template says. ssh_keys is OpenSSH
         public key lines let in as root as it is made, on top of the keys its template lets
         in: it turns nothing on, which its template or ssh.on() does. region is the region to
         make it in, as "eu", or several to try in order, as ["eu", "us"]: it is made in the
@@ -1882,8 +1903,8 @@ class AsyncSandboxes:
             body["network"] = {"allow": list(allow)}
         if egress is not None:
             body["egress"] = json_of(egress)
-        if spot is not None:
-            body["spot"] = json_of(spot)
+        if spot is not _UNSET:
+            body["spot"] = None if spot is None else json_of(spot)
         if ssh_keys is not None:
             body["sshKeys"] = list(ssh_keys)
         if tags is not None:
@@ -2576,6 +2597,143 @@ class AsyncSnapshots:
         await self._http.run(_core.one(Call("DELETE", f"/v1/snapshots/{quote(snapshot_id, safe='')}")))
 
 
+class AsyncServers:
+    """The organization's own servers, on the Enterprise plan: added here, joined with the install line each is given, and billed by their cores.
+
+    Only an owner or an admin of the organization manages them; any other key gets an ApiError
+    with the code role_required. Adding one and giving one a new join token need an Enterprise
+    contract in its pilot or active (enterprise_required); reading, draining and removing do not,
+    so an organization whose contract ended can still leave. code is needed only for a person's
+    signed-in session with two-factor sign-in on, never for an API key: a code from their app,
+    or a backup code.
+    """
+
+    def __init__(self, http: _Http) -> None:
+        self._http = http
+
+    @staticmethod
+    def _path(server_id: str) -> str:
+        return f"/v1/servers/{quote(server_id, safe='')}"
+
+    async def list(self) -> builtins.list[Server]:
+        """The organization's own servers."""
+        body = await self._http.run(_core.one(Call("GET", "/v1/servers", replay=True)))
+        return [build(Server, each) for each in body["servers"]]
+
+    async def add(self, label: str, *, code: str | None = None) -> ServerToJoin:
+        """Adds a server, named label, unique in the organization, and answers with the one-time token and install line it joins with, shown this once.
+
+        It takes no sandbox until it has joined. A label the organization has already is refused
+        with server_label_taken. It is sent once, so a lost answer is not sent again: list the
+        servers, and give the one added a new join token.
+        """
+        return build(ServerToJoin, await self._http.run(_core.one(Call("POST", "/v1/servers", body=_with_code({"label": label}, code)))))
+
+    async def get(self, server_id: str) -> Server:
+        """One of the organization's own servers. One it does not have raises an ApiError with the code server_not_found."""
+        return build(Server, await self._http.run(_core.one(Call("GET", self._path(server_id), replay=True))))
+
+    async def readings(
+        self,
+        server_id: str,
+        *,
+        since: str | datetime | None = None,
+        until: str | datetime | None = None,
+        every_minutes: Literal[1, 5, 15, 60] | None = None,
+    ) -> ServerReadings:
+        """How used a server was, over time, oldest first: its memory, CPU and disk, read every minute and kept 15 days. These are what placement and offload go by.
+
+        until is now and since 24 hours before it unless given. A datetime without a time zone
+        is taken as UTC; a string is sent as it is, and has to be in UTC, ending in Z.
+        every_minutes is how many minutes a point covers; left out, 1 for a day or less, 5 for
+        up to 5 days, 15 past that. More than 1,500 points is refused with invalid_request.
+        """
+        query = {key: value for key, value in {"since": _utc(since), "until": _utc(until), "everyMinutes": None if every_minutes is None else str(every_minutes)}.items() if value is not None}
+        return build(ServerReadings, await self._http.run(_core.one(Call("GET", f"{self._path(server_id)}/readings", query=query or None, replay=True))))
+
+    async def new_join_token(self, server_id: str, *, code: str | None = None) -> ServerToJoin:
+        """A new join token and install line for a server that has not joined, shown this once. The one it had stops working at once.
+
+        One that has joined raises an ApiError with the code box_already_joined.
+        """
+        return build(ServerToJoin, await self._http.run(_core.one(Call("POST", f"{self._path(server_id)}/join-token", body=_with_code({}, code)))))
+
+    async def drain(self, server_id: str) -> Server:
+        """Takes a server out of placement: it takes no new sandbox. Nothing on it is stopped or moved."""
+        return build(Server, await self._http.run(_core.one(Call("POST", f"{self._path(server_id)}/drain", replay=True))))
+
+    async def declare_gone(self, server_id: str, *, label: str, reason: str, code: str | None = None) -> ServerGone:
+        """Says a server is gone for good. This cannot be undone.
+
+        Only once its agent has been away for 24 hours and it takes no new sandbox: drain it
+        first. Its sandboxes are said lost and are made again nowhere; its agent's key stops
+        working; what is on its disks stays there. label is the server's, to confirm which one,
+        and reason says why, as it should be read back later. A label not the server's raises an
+        ApiError with the code box_name_mismatch; a server that is not lost, box_not_lost; one
+        being seen to already, box_declared_lost.
+        """
+        body = _with_code({"label": label, "reason": reason}, code)
+        return build(ServerGone, await self._http.run(_core.one(Call("POST", f"{self._path(server_id)}/declare-gone", body=body))))
+
+    async def remove(self, server_id: str, *, code: str | None = None) -> ServerRemoved:
+        """Removes a server that holds nothing. Then run uninstall_command on it: its disks are left as they are.
+
+        One that still holds a sandbox, or a machine kept for a snapshot, raises an ApiError with
+        the code box_not_empty; one that joined and does not answer, box_unreachable.
+        """
+        return build(ServerRemoved, await self._http.run(_core.one(Call("DELETE", self._path(server_id), body=_with_code({}, code)))))
+
+    async def core_days(self, month: str | None = None) -> CoreDays:
+        """The cores of the organization's own servers, day by day for a month, as they are billed: each day's joined cores by server, what the contract commits to, and the cores past it.
+
+        month is a calendar month, UTC, as "2026-11". Left out, the month running now: the cores
+        subscription's own month where one runs, as its invoice counts the days, else the
+        calendar month.
+        """
+        query = None if month is None else {"month": month}
+        return build(CoreDays, await self._http.run(_core.one(Call("GET", "/v1/core-days", query=query, replay=True))))
+
+
+class AsyncOffload:
+    """Whether a new sandbox goes to agental's servers when the organization's own are busy. Only an owner or an admin of the organization reads or sets it."""
+
+    def __init__(self, http: _Http) -> None:
+        self._http = http
+
+    async def get(self) -> OffloadSetting:
+        """The setting: whether offload is on, and how used a server of the organization's may be and still take a new sandbox."""
+        return build(OffloadSetting, await self._http.run(_core.one(Call("GET", "/v1/offload", replay=True))))
+
+    async def set(self, enabled: bool, *, over_percent: int | None = None) -> OffloadSetting:
+        """Turns offload on or off, and answers the setting as it is now.
+
+        On, a new sandbox that names no region is made on agental's servers, in the default
+        hosted region, when none of the organization's own servers has room under over_percent;
+        it is then a hosted sandbox, billed as one. A create that names the region own is never
+        offloaded. Off, such a create is refused with capacity_exceeded when the servers are full.
+        over_percent is 1 to 99, and left out stays as it was: 80 to begin with. Turning it on
+        needs an Enterprise contract in force (enterprise_required); turning it off does not.
+        """
+        body: dict[str, Any] = {"enabled": enabled}
+        if over_percent is not None:
+            body["overPercent"] = over_percent
+        return build(OffloadSetting, await self._http.run(_core.one(Call("PUT", "/v1/offload", body=body, replay=True))))
+
+
+def _utc(when: str | datetime | None) -> str | None:
+    """A moment as an API that takes only UTC, written with a Z, reads it: a server's readings do. A datetime without a time zone is taken as UTC."""
+    if not isinstance(when, datetime):
+        return when
+    in_utc = when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when.astimezone(timezone.utc)
+    return in_utc.isoformat().replace("+00:00", "Z")
+
+
+def _with_code(body: dict[str, Any], code: str | None) -> dict[str, Any] | None:
+    """A body with the two-factor code where one is given. An empty one is not sent."""
+    sent = body if code is None else {**body, "code": code}
+    return sent or None
+
+
 class AsyncApiKeys:
     """Your API keys. A key may do what it was made to do and nothing else, and a key used to make one makes only a weaker one.
 
@@ -2753,6 +2911,10 @@ class AsyncAgental:
         self.bulk_actions = AsyncBulkActions(self._http)
         #: Commands that run in a kept sandbox on a clock, once, or when asked, and their runs.
         self.jobs = AsyncJobs(self._http)
+        #: The organization's own servers, on the Enterprise plan, and the cores they are billed by.
+        self.servers = AsyncServers(self._http)
+        #: Whether new sandboxes go to agental's servers when the organization's own are busy.
+        self.offload = AsyncOffload(self._http)
 
     async def job_runs(self, *, limit: int | None = None, job: str | None = None, outcome: str | None = None) -> list[JobRun]:
         """The organization's job runs, the latest first: 100 unless limit says, at most 500; with job, by its id or name, only its; with outcome, only those that ended so, or are running."""
