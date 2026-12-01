@@ -992,6 +992,8 @@ class DesktopState:
     running: bool
     width: int | None
     height: int | None
+    #: 2 when the screen is drawn with twice the pixels each way, as sharp as a high-density display; points and sizes are still width by height. None while it is off.
+    scale: int | None
     #: What DISPLAY is to be for a command that opens a window on it. None while it is off.
     display: str | None
     #: Where it is watched and used, in a browser. Keep it as a password is kept. None while it is not running.

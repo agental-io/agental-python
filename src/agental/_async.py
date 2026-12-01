@@ -570,8 +570,8 @@ class AsyncDesktop:
         """A picture of the screen as it is now, as bytes. It changes nothing.
 
         A PNG of all of the screen with the pointer on it, unless format is "jpeg", region is
-        a part of the screen as (x, y, width, height), scale (0.1 to 1) makes it smaller, or
-        cursor is False. Each of those makes it cheaper for a model to read. quality is a
+        a part of the screen as (x, y, width, height), scale (0.1 to 1; 2 is every pixel of a
+        desktop drawn at 2x) sizes it, or cursor is False. Each of those makes it cheaper for a model to read. quality is a
         JPEG's, from 1 to 100.
         """
         shot = await self.screenshot_base64(format=format, quality=quality, region=region, scale=scale, cursor=cursor)
