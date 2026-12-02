@@ -2128,8 +2128,10 @@ class LimitsPoint:
     meter_mb: int
     starts: int
     fees_micros: int
-    #: Creates and starts that did not start in the step, every try counted.
+    #: Creates and starts that did not start in the step, every try counted: refusals said, not requests.
     refused: int
+    #: Requests turned away, counted in the step their 10-minute retry window passed in (see LimitsTurnedAway).
+    turned_away: int
 
 
 @dataclass
@@ -2180,6 +2182,19 @@ class LimitsRefusals:
 
 
 @dataclass
+class LimitsTurnedAway:
+    """Requests turned away in the range: a create or start refused, for room or by the account's own
+    limits, that no try of the same request (a create's Idempotency-Key, a start's sandbox) turned
+    into one that ran within 10 minutes of its last refusal, counted once when those 10 minutes passed."""
+
+    total: int
+    #: No box had room.
+    room: int
+    #: Its own plan, running count, burst budget or count.
+    account: int
+
+
+@dataclass
 class LimitsSpeed:
     """From a create or start being let through to its sandbox running, over those that ran in the range."""
 
@@ -2207,6 +2222,7 @@ class Limits:
     #: The newest first. One that paid nothing is left out.
     bursts: list[LimitsBurst]
     refused: LimitsRefusals
+    turned_away: LimitsTurnedAway
     speed: LimitsSpeed
     #: How long, in the range, the account ran within one small sandbox of its running count.
     at_running_count_ms: int
@@ -2677,6 +2693,8 @@ class RunsOnJob:
     created_at: str
     started_at: str | None
     ended_at: str | None
+    #: What started its workflow run, as GitHub names it (push, pull_request, schedule...). None until known, and from an API older than it.
+    event: str | None = None
 
 
 @dataclass

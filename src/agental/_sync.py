@@ -1362,6 +1362,21 @@ class Guilds:
     def detach(self, name: str, template_id: str) -> None:
         self._http.run(_core.one(Call("DELETE", f"/v1/guilds/{quote(name, safe='')}/templates/{quote(template_id, safe='')}")))
 
+    def attach_sandbox(self, name: str, sandbox_id: str, roles: Sequence[str] | None = None) -> dict[str, Any]:
+        """Opens the guild to one sandbox, in the roles named or any, beside its template's."""
+        body: dict[str, Any] = {} if roles is None else {"roles": builtins.list(roles)}
+        path = f"/v1/guilds/{quote(name, safe='')}/sandboxes/{quote(sandbox_id, safe='')}"
+        return dict(self._http.run(_core.one(Call("PUT", path, body=body, replay=True))))
+
+    def sandboxes(self, name: str) -> builtins.list[dict[str, Any]]:
+        """The sandboxes the guild is open to by name, beside its templates'."""
+        answer = self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/sandboxes", replay=True)))
+        return [dict(each) for each in answer["sandboxes"]]
+
+    def detach_sandbox(self, name: str, sandbox_id: str) -> None:
+        """Closes the guild to a sandbox it was opened to by name."""
+        self._http.run(_core.one(Call("DELETE", f"/v1/guilds/{quote(name, safe='')}/sandboxes/{quote(sandbox_id, safe='')}")))
+
     def mine(self) -> builtins.list[MyGuild]:
         """For an agent: the guilds it may join, with the roles open to it, and the identities it holds. Read it at each start."""
         answer = self._http.run(_core.one(Call("GET", "/v1/guilds/mine", replay=True)))
@@ -2266,6 +2281,7 @@ class Sandboxes:
         allow: list[str] | None = None,
         egress: Egress | None = None,
         tailnet: Tailnet | None = _UNSET,
+        guilds: Sequence[Mapping[str, Any]] | None = None,
         spot: Spot | None = _UNSET,
         ssh_keys: list[str] | None = None,
         tags: Sequence[str] | None = None,
@@ -2342,6 +2358,9 @@ class Sandboxes:
         if tailnet is not _UNSET:
             # None joins none, whatever its template says; left out, its template's.
             body["tailnet"] = None if tailnet is None else json_of(tailnet)
+        if guilds is not None:
+            # Guilds it may join beside its template's: {"guild": name, "roles": [...] or None}. A fork takes none of them.
+            body["guilds"] = [dict(each) for each in guilds]
         if spot is not _UNSET:
             body["spot"] = None if spot is None else json_of(spot)
         if ssh_keys is not None:

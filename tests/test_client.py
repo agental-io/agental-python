@@ -1044,7 +1044,7 @@ def limits(**changes: Any) -> dict[str, Any]:
         "from": "2026-11-13T00:00:00.000Z",
         "to": "2026-11-13T10:00:00.000Z",
         "step": "10m",
-        "series": [{"at": "2026-11-13T00:00:00.000Z", "runningMb": 4096, "peakRunningMb": 8192, "meterMb": 2048, "starts": 2, "feesMicros": 0, "refused": 1}],
+        "series": [{"at": "2026-11-13T00:00:00.000Z", "runningMb": 4096, "peakRunningMb": 8192, "meterMb": 2048, "starts": 2, "feesMicros": 0, "refused": 1, "turnedAway": 1}],
         "bursts": [
             {
                 "startedAt": "2026-11-13T09:42:00.000Z",
@@ -1058,6 +1058,7 @@ def limits(**changes: Any) -> dict[str, Any]:
             }
         ],
         "refused": {"total": 1, "byReason": [{"reason": "running_count", "code": "running_limit_reached", "count": 1}]},
+        "turnedAway": {"total": 1, "room": 0, "account": 1},
         "speed": {"count": 2, "p50Ms": 900, "p90Ms": 1200, "p99Ms": 1200, "maxMs": 1200},
         "atRunningCountMs": 0,
         "peakRunningMb": 8192,
@@ -1094,6 +1095,7 @@ def test_the_limits_is_read_over_today_or_a_range_and_its_budget_is_set_and_clea
     read = agental.limits()
     assert (read.now.running_units, read.now.free_burst_units, read.now.next_start[2].size, read.from_, read.step) == (100, 100, "medium", "2026-11-13T00:00:00.000Z", "10m")
     assert (read.series[0].peak_running_mb, read.bursts[0].ended_at, read.bursts[0].by_source[0].name, read.bursts[0].refused) == (8192, None, "acme/web", {"running_count": 2})
+    assert (read.series[0].turned_away, read.turned_away.account) == (1, 1)
     assert (read.refused.total, read.refused.by_reason[0].reason, read.speed.p50_ms, read.peak_at) == (1, "running_count", 900, "2026-11-13T00:05:00.000Z")
     assert (script.sent[0].method, script.sent[0].url.path, script.sent[0].url.query) == ("GET", "/v1/limits", b"")
     # The budget's month is the account's own billing month, which need not start on the 1st.
