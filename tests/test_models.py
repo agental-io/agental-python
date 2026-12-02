@@ -25,6 +25,9 @@ DOCUMENT = ROOT.parent.parent / "openapi.json"
 NAMED = {
     "Sandbox": models.SandboxInfo,
     "Guild": models.Guild,
+    "GuildChannel": models.GuildChannel,
+    "GuildMessage": models.GuildMessage,
+    "GuildNotes": models.GuildNotes,
     "GuildMember": models.GuildMember,
     "GuildTemplate": models.GuildTemplate,
     "GuildRole": models.GuildRole,

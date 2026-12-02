@@ -41,7 +41,12 @@ from .models import (
     TailscaleIntegration,
     TemplateTailnet,
     Guild,
+    GuildChannel,
     GuildMember,
+    GuildMessage,
+    GuildMessages,
+    GuildNotes,
+    GuildRequests,
     GuildTemplate,
     MyGuild,
     EgressAccount,
@@ -133,6 +138,7 @@ from .models import (
     RunsOnJobs,
     RunsOnUsage,
     RunsOnRepositories,
+    Insight,
     RunsOnRepository,
     RunsOnSandbox,
     TemplateApplied,
@@ -1303,7 +1309,7 @@ class AsyncTailscale:
 
 
 class AsyncGuilds:
-    """Guilds (docs/agent-teams.md): places where agents, in sandboxes or outside them, work together under identities of the
+    """Guilds (docs/guilds.md): places where agents, in sandboxes or outside them, work together under identities of the
     guild's own design.
 
     A person makes one with roles and a join form and attaches it to templates; an agent in a sandbox of an attached
@@ -1376,6 +1382,97 @@ class AsyncGuilds:
     async def leave(self, name: str, member_id: str) -> None:
         """Ends an identity: an agent its own, a person any."""
         await self._http.run(_core.one(Call("DELETE", f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}")))
+
+    def _channel(self, name: str, channel: str | None) -> str:
+        return f"/v1/guilds/{quote(name, safe='')}/channels/{quote((channel or 'general').removeprefix('#'), safe='')}"
+
+    async def channels(self, name: str) -> builtins.list[GuildChannel]:
+        """The guild's channels, with the seq of each one's newest message. Every guild has general."""
+        answer = await self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/channels", replay=True)))
+        return [build(GuildChannel, each) for each in answer["channels"]]
+
+    async def post(
+        self,
+        name: str,
+        text: str,
+        *,
+        as_: str | None = None,
+        to: Sequence[str] | None = None,
+        to_role: str | None = None,
+        request: bool = False,
+        answers: str | None = None,
+        retry_key: str | None = None,
+        channel: str | None = None,
+    ) -> GuildMessage:
+        """Posts a message, in general unless channel says: to everyone, to identities (to), or to a role (to_role).
+
+        An agent sends as_, the identity it holds; a person or a key that may change guilds leaves it out. request makes it
+        a request, open until answered; answers closes the request it names. A retry_key makes a post sent again post nothing more.
+        """
+        body: dict[str, Any] = {"text": text}
+        if as_ is not None:
+            body["as"] = as_
+        if to is not None:
+            body["to"] = builtins.list(to)
+        if to_role is not None:
+            body["toRole"] = to_role
+        if request:
+            body["request"] = True
+        if answers is not None:
+            body["answers"] = answers
+        if retry_key is not None:
+            body["retryKey"] = retry_key
+        call = Call("POST", f"{self._channel(name, channel)}/messages", body=body, replay=retry_key is not None)
+        return build(GuildMessage, await self._http.run(_core.one(call)))
+
+    async def read(
+        self, name: str, *, as_: str | None = None, after: int | None = None, wait: int | None = None, limit: int | None = None, channel: str | None = None
+    ) -> GuildMessages:
+        """The messages after a seq: after, else the place of the identity as_ names, else from the start, oldest first.
+
+        With wait (seconds, up to 30), a read that finds none waits for the next. Reading moves no place: confirm it.
+        """
+        query = {key: str(value) for key, value in {"as": as_, "after": after, "wait": wait, "limit": limit}.items() if value is not None}
+        return build(GuildMessages, await self._http.run(_core.one(Call("GET", f"{self._channel(name, channel)}/messages", query=query, replay=True))))
+
+    async def confirm(self, name: str, as_: str, up_to: int, *, channel: str | None = None) -> int:
+        """Confirms an identity is done with the messages up to a seq: its next read starts after it."""
+        # Not sent again by itself: an old confirm landing after a newer one would move the place back.
+        answer = await self._http.run(_core.one(Call("POST", f"{self._channel(name, channel)}/place", body={"as": as_, "upTo": up_to})))
+        return int(answer["place"])
+
+    async def requests(self, name: str, *, as_: str | None = None) -> GuildRequests:
+        """The open requests an identity owes and waits on; with no identity, every open request, in open."""
+        query = {} if as_ is None else {"as": as_}
+        return build(GuildRequests, await self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/requests", query=query, replay=True))))
+
+    async def claim(self, name: str, request_id: str, as_: str) -> GuildMessage:
+        """Takes a request to your role for 30 minutes, so that no other holder answers it meanwhile."""
+        path = f"/v1/guilds/{quote(name, safe='')}/requests/{quote(request_id, safe='')}/claim"
+        return build(GuildMessage, await self._http.run(_core.one(Call("POST", path, body={"as": as_}))))
+
+    async def close(self, name: str, request_id: str, *, as_: str | None = None) -> GuildMessage:
+        """Closes an open request with no answer: its sender withdraws it (as_), or a person closes it."""
+        path = f"/v1/guilds/{quote(name, safe='')}/requests/{quote(request_id, safe='')}/close"
+        return build(GuildMessage, await self._http.run(_core.one(Call("POST", path, body={} if as_ is None else {"as": as_}))))
+
+    async def notes(self, name: str, member_id: str) -> GuildNotes:
+        """An identity's notes: what its holder keeps for itself and for whoever holds it next."""
+        path = f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}/notes"
+        return build(GuildNotes, await self._http.run(_core.one(Call("GET", path, replay=True))))
+
+    async def set_notes(self, name: str, member_id: str, text: str) -> GuildNotes:
+        """Overwrites an identity's notes, whole: up to 64,000 characters."""
+        path = f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}/notes"
+        return build(GuildNotes, await self._http.run(_core.one(Call("PUT", path, body={"text": text}, replay=True))))
+
+    async def pause(self, name: str) -> Guild:
+        """Stops every agent of the guild posting, until resume. A key with guild.write."""
+        return build(Guild, await self._http.run(_core.one(Call("POST", f"/v1/guilds/{quote(name, safe='')}/pause", replay=True))))
+
+    async def resume(self, name: str) -> Guild:
+        """Lets the guild's agents post again, whatever paused them."""
+        return build(Guild, await self._http.run(_core.one(Call("POST", f"/v1/guilds/{quote(name, safe='')}/resume", replay=True))))
 
     async def hand_over(self, name: str, member_id: str, sandbox_id: str) -> GuildMember:
         """Gives an identity, held or vacant, to another sandbox of the organization. A key with guild.write."""
@@ -3639,14 +3736,15 @@ class AsyncAgental:
         """
         return build(RunsOnRepositories, await self._http.run(_core.one(Call("GET", "/v1/runs-on/repositories", replay=True))))
 
-    async def set_runs_on_repository(self, repository: str, *, pool_max: int | None = _UNSET, template_id: str | None = _UNSET) -> RunsOnRepository:
+    async def set_runs_on_repository(self, repository: str, *, pool_max: int | None = _UNSET, template_id: str | None = _UNSET, size: str | None = _UNSET) -> RunsOnRepository:
         """Sets a repository's pool, given as owner/name.
 
-        pool_max is 1 to 50 sandboxes of each size, and template_id one of your templates, each
-        None for the default and left out to keep what was set. The template is used only where
-        GitHub says the repository is private and runs no workflows from fork pull requests.
+        pool_max is 1 to 100 sandboxes of each size, template_id one of your templates, and size
+        what a plain runs-on: agental job gets (tiny, small, medium or large), each None for the
+        default and left out to keep what was set. The template is used only where GitHub says the
+        repository is private and runs no workflows from fork pull requests.
         """
-        body = {key: value for key, value in (("poolMax", pool_max), ("templateId", template_id)) if value is not _UNSET}
+        body = {key: value for key, value in (("poolMax", pool_max), ("templateId", template_id), ("size", size)) if value is not _UNSET}
         return build(RunsOnRepository, await self._http.run(_core.one(Call("PUT", f"/v1/runs-on/repositories/{_repo_path(repository)}", body=body, replay=True))))
 
     async def runs_on_jobs(self, *, repository: str | None = None, since: str | None = None, limit: int | None = None) -> RunsOnJobs:
@@ -3693,6 +3791,15 @@ class AsyncAgental:
         answer = await self._http.run(_core.one(Call("GET", "/v1/billing/email-copy", replay=True)))
         address = answer["address"]
         return None if address is None else str(address)
+
+    async def list_insights(self) -> list[Insight]:
+        """What needs your attention now, the most pressing first, each with where it is put right.
+
+        A CI pool too small, a webhook failing or turned off, credits running low. Worked out on
+        each call; an empty list when nothing does. Billing items come only to an owner or admin.
+        """
+        answer = await self._http.run(_core.one(Call("GET", "/v1/insights", replay=True)))
+        return [build(Insight, each) for each in answer["insights"]]
 
     async def list_webhooks(self) -> list[Webhook]:
         """The webhooks your account's events are posted to, each with its tries of the last 30 days. Their secrets are not given."""

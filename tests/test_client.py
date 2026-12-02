@@ -1841,6 +1841,49 @@ def test_a_guild_is_made_attached_joined_listed_left_and_handed_over_by_calls_of
     assert script.body(5) == {"sandboxId": "sbx_2"}
 
 
+def test_a_guilds_messages_are_posted_read_confirmed_asked_taken_closed_noted_and_paused_by_calls_of_their_own() -> None:
+    message = {
+        "id": "gms_1", "seq": 1, "channel": "general", "from": {"kind": "member", "memberId": "gmb_1", "name": "Atlas"}, "to": None, "toRole": "reviewer",
+        "text": "Review a1b2c3", "createdAt": "t", "kind": "request", "answers": None,
+        "request": {"open": True, "claimedBy": None, "claimedUntil": None, "closedReason": None, "answerId": None},
+    }
+    guild = {"id": "gld_1", "name": "crew", "brief": "", "roles": [], "form": [], "templates": [], "paused": "person", "createdAt": "t", "updatedAt": "t"}
+    agental, script = scripted(
+        answer(200, {"channels": [{"id": "gch_1", "name": "general", "latest": 0}]}),
+        answer(201, message),
+        answer(200, {"messages": [message], "place": None}),
+        answer(200, {"place": 1}),
+        answer(200, {"owed": [message], "waiting": [], "open": []}),
+        answer(200, message),
+        answer(200, message),
+        answer(200, {"text": "on it", "updatedAt": "t"}),
+        answer(200, guild),
+    )
+    assert agental.guilds.channels("crew")[0].name == "general"
+    posted = agental.guilds.post("crew", "Review a1b2c3", as_="gmb_1", to_role="reviewer", request=True, retry_key="r-1")
+    assert (posted.from_.name, posted.kind, posted.request and posted.request.open) == ("Atlas", "request", True)
+    assert agental.guilds.read("crew", as_="gmb_2", wait=30).messages[0].seq == 1
+    assert agental.guilds.confirm("crew", "gmb_2", 1) == 1
+    assert agental.guilds.requests("crew", as_="gmb_2").owed[0].id == "gms_1"
+    agental.guilds.claim("crew", "gms_1", "gmb_2")
+    agental.guilds.close("crew", "gms_1", as_="gmb_1")
+    assert agental.guilds.set_notes("crew", "gmb_1", "on it").text == "on it"
+    assert agental.guilds.pause("crew").paused == "person"
+    assert [(one.method, one.url.path, one.url.query.decode()) for one in script.sent] == [
+        ("GET", "/v1/guilds/crew/channels", ""),
+        ("POST", "/v1/guilds/crew/channels/general/messages", ""),
+        ("GET", "/v1/guilds/crew/channels/general/messages", "as=gmb_2&wait=30"),
+        ("POST", "/v1/guilds/crew/channels/general/place", ""),
+        ("GET", "/v1/guilds/crew/requests", "as=gmb_2"),
+        ("POST", "/v1/guilds/crew/requests/gms_1/claim", ""),
+        ("POST", "/v1/guilds/crew/requests/gms_1/close", ""),
+        ("PUT", "/v1/guilds/crew/members/gmb_1/notes", ""),
+        ("POST", "/v1/guilds/crew/pause", ""),
+    ]
+    assert script.body(1) == {"text": "Review a1b2c3", "as": "gmb_1", "toRole": "reviewer", "request": True, "retryKey": "r-1"}
+    assert script.body(3) == {"as": "gmb_2", "upTo": 1}
+
+
 def test_a_webhook_is_taken_for_agentals_only_with_the_signature_its_secret_gives_its_body() -> None:
     body = json.dumps({"event": "sandbox.stopped", "data": {"id": "sbx_1"}})
     signature = "sha256=" + hmac.new(b"whsec_1", body.encode(), hashlib.sha256).hexdigest()
