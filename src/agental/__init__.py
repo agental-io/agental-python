@@ -12,6 +12,7 @@ AsyncAgental is the same client for asyncio.
 
 from ._async import (
     AsyncAccountSecrets,
+    AsyncTailscale,
     AsyncAgental,
     AsyncApiKeys,
     AsyncBrowser,
@@ -38,6 +39,7 @@ from ._async import (
 )
 from ._sync import (
     AccountSecrets,
+    Tailscale,
     Agental,
     ApiKeys,
     Browser,
@@ -95,6 +97,10 @@ from .models import (
     BurstQuote,
     RunningBySize,
     Egress,
+    SandboxTailnet,
+    Tailnet,
+    TailscaleIntegration,
+    TemplateTailnet,
     EgressAccount,
     EgressUseCase,
     EgressRefusal,
@@ -332,6 +338,12 @@ __all__ = [
     "BurstQuote",
     "RunningBySize",
     "Egress",
+    "SandboxTailnet",
+    "Tailnet",
+    "TailscaleIntegration",
+    "TemplateTailnet",
+    "Tailscale",
+    "AsyncTailscale",
     "EgressAccount",
     "EgressUseCase",
     "EgressRefusal",

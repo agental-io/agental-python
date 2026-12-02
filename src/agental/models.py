@@ -140,6 +140,62 @@ class SandboxNetwork:
 
 
 @dataclass
+class Tailnet:
+    """How a sandbox joins the account's tailnet (docs/tailscale.md), sent to create(),
+    Sandbox.join_tailnet() and Template.set_tailnet().
+
+    It takes a key with network.write that reaches the whole account, and a connected client
+    (Agental.tailscale)."""
+
+    #: The tags the node joins with, as "tag:ci": the connected OAuth client must own each.
+    tags: list[str]
+    #: The tailnet's subnet routes the node takes, each an IPv4 range of /8 or narrower. None: none.
+    accept_routes: list[str] | None = None
+    #: A tailnet address in 100.64.0.0/10 the sandbox's other traffic leaves through. Not with residential egress.
+    exit_node: str | None = None
+    #: Keep its tailnet address across stops and moves, rather than joining afresh on each start.
+    keep_address: bool | None = None
+    #: Its name on the tailnet: the sandbox's own by default. Not on a template: each sandbox is named by itself.
+    name: str | None = None
+
+
+@dataclass
+class SandboxTailnet:
+    """A sandbox's node on the account's tailnet, or none (on False)."""
+
+    on: bool
+    name: str | None
+    tags: list[str]
+    accept_routes: list[str]
+    exit_node: str | None
+    keep_address: bool
+    updated_at: str | None
+
+
+@dataclass
+class TemplateTailnet:
+    """How each sandbox made on a template joins the account's tailnet, or none (on False)."""
+
+    on: bool
+    tags: list[str]
+    accept_routes: list[str]
+    exit_node: str | None
+    keep_address: bool
+    updated_at: str | None
+
+
+@dataclass
+class TailscaleIntegration:
+    """The account's Tailscale OAuth client: never its secret."""
+
+    connected: bool
+    client_id: str | None
+    sealed_to: list[str]
+    connected_at: str | None
+    updated_at: str | None
+
+
+@dataclass
 class Egress:
     """Where a sandbox's web traffic leaves: from its server, or through a residential address in a country.
 

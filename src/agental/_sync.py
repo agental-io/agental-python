@@ -34,6 +34,10 @@ from .models import (
     Billing,
     BrowserState,
     Egress,
+    SandboxTailnet,
+    Tailnet,
+    TailscaleIntegration,
+    TemplateTailnet,
     EgressAccount,
     Catalog,
     AutoReload,
@@ -1173,17 +1177,59 @@ class AccountSecrets:
 
     def _seal_for(self, name: str, value: str, hosts: Sequence[str]) -> builtins.list[sealed.SealedEnvelope]:
         """Seals the value to every key of agental's servers the API publishes, each checked against the root key first."""
-        keys = (self._http.run(_core.one(Call("GET", "/v1/secrets/key", replay=True))))["keys"]
-        mine = [key for key in keys if key.get("owner") == "agental"]
-        if not mine:
-            raise AgentalError("The API publishes no key of agental's servers yet, so nothing can be sealed.")
-        # The organization a value is sealed for is the API's word (docs/sealed-secrets.md, "Use without reading").
-        org = str((self._http.run(_core.one(Call("GET", "/v1/me", replay=True)))).get("activeOrganizationId") or "")
-        if not org:
-            raise AgentalError("The API did not say which organization this key acts in, so nothing could be sealed for it.")
-        for key in mine:
-            sealed.verify_sealing_key(key, self._roots)
-        return [sealed.seal(key, value, hosts, org, name, purpose="variable", roots=self._roots) for key in mine]
+        return _seal_for_account(self._http, self._roots, name, value, hosts, "variable")
+
+
+def _seal_for_account(http: _Http, roots: Sequence[str], name: str, value: str, hosts: Sequence[str], purpose: str) -> builtins.list[sealed.SealedEnvelope]:
+    """Seals value for the account, here, to every key of agental's servers the API publishes, each
+    checked against the root keys first: a variable, or the account's Tailscale OAuth client's
+    secret, which a server opens for minting a node's key alone."""
+    keys = (http.run(_core.one(Call("GET", "/v1/secrets/key", replay=True))))["keys"]
+    mine = [key for key in keys if key.get("owner") == "agental"]
+    if not mine:
+        raise AgentalError("The API publishes no key of agental's servers yet, so nothing can be sealed.")
+    # The organization a value is sealed for is the API's word (docs/sealed-secrets.md, "Use without reading").
+    org = str((http.run(_core.one(Call("GET", "/v1/me", replay=True)))).get("activeOrganizationId") or "")
+    if not org:
+        raise AgentalError("The API did not say which organization this key acts in, so nothing could be sealed for it.")
+    for key in mine:
+        sealed.verify_sealing_key(key, roots)
+    return [sealed.seal(key, value, hosts, org, name, purpose=purpose, roots=roots) for key in mine]
+
+
+class Tailscale:
+    """The account's Tailscale OAuth client (docs/tailscale.md): its sandboxes join the account's
+    tailnet as nodes of their own, each minted a single-use key with it by agental's servers.
+
+    Its secret is sealed here, before it is sent, with the purpose "tailscale-oauth": the API keeps
+    it and can never read it, and a server opens it to mint a key and for nothing else. The client
+    needs the scopes auth_keys and devices:core (so a node is deleted with its sandbox), and owns
+    the tags its nodes join with. Only an owner connects or disconnects it.
+    """
+
+    def __init__(self, http: _Http, roots: Sequence[str] = sealed.ROOT_PUBLIC_KEYS) -> None:
+        self._http = http
+        self._roots = roots
+
+    def get(self) -> TailscaleIntegration:
+        """Whether a client is connected, and which: never its secret. It takes a key with tailscale.read that reaches the whole account."""
+        return build(TailscaleIntegration, self._http.run(_core.one(Call("GET", "/v1/integrations/tailscale", replay=True))))
+
+    def connect(self, client_id: str, secret: str) -> TailscaleIntegration:
+        """Connects the OAuth client, or replaces the one connected: its id, and its secret (tskey-client-...), sealed here."""
+        if not secret.startswith(f"tskey-client-{client_id}-"):
+            raise AgentalError(f"That is not Tailscale OAuth client {client_id}'s secret, which starts tskey-client-{client_id}-. Nothing was sent.")
+        envelopes = _seal_for_account(self._http, self._roots, "TAILSCALE_OAUTH", secret, ["api.tailscale.com"], "tailscale-oauth")
+        body = {"clientId": client_id, "clientSecret": envelopes}
+        return build(TailscaleIntegration, self._http.run(_core.one(Call("PUT", "/v1/integrations/tailscale", body=body, replay=True))))
+
+    def disconnect(self) -> None:
+        """Takes every sandbox off the tailnet, each node asked to be deleted from it, then forgets the client.
+
+        One that cannot be taken off now (starting, moving) refuses it with 409 tailnet_nodes_remain,
+        the client kept; nothing connected is 404. It takes an owner's key with tailscale.write.
+        """
+        self._http.run(_core.one(Call("DELETE", "/v1/integrations/tailscale")))
 
 
 class Template:
@@ -1366,6 +1412,24 @@ class Template:
         """
         body = json_of(Egress(via, country, session))
         return build(Egress, self._http.run(_core.one(Call("PUT", f"{self._path}/egress", body=body, replay=True))))
+
+    def tailnet(self) -> TemplateTailnet:
+        """How a sandbox made from it joins the account's tailnet, unless its create says otherwise."""
+        return build(TemplateTailnet, self._http.run(_core.one(Call("GET", f"{self._path}/tailnet", replay=True))))
+
+    def set_tailnet(self, tailnet: Tailnet) -> TemplateTailnet:
+        """Sets how each sandbox made from it from now on joins the account's tailnet, each as a
+        node under its own name (Tailnet without a name). Sandboxes already made keep theirs. It
+        takes a key with network.write that reaches the whole account, and a connected client."""
+        if tailnet.name is not None:
+            raise AgentalError("A template's sandboxes are each named by their own sandbox: give set_tailnet() a Tailnet without a name.")
+        body = json_of(tailnet)
+        return build(TemplateTailnet, self._http.run(_core.one(Call("PUT", f"{self._path}/tailnet", body=body, replay=True))))
+
+    def remove_tailnet(self) -> None:
+        """Sandboxes made from it from now on join no tailnet, unless their create says. It takes a key with
+        network.write that reaches the whole account."""
+        self._http.run(_core.one(Call("DELETE", f"{self._path}/tailnet", replay=True)))
 
     def sandboxes(self) -> list[TemplateSandbox]:
         """The sandboxes on it, each with whether it has the template as it is now, and its own addresses."""
@@ -1633,6 +1697,24 @@ class Sandbox:
         """
         body = json_of(Egress(via, country, session))
         return build(Egress, self._http.run(_core.one(Call("PUT", f"{self._path}/egress", body=body, replay=True))))
+
+    def tailnet(self) -> SandboxTailnet:
+        """Whether it is a node on the account's tailnet, and how it joined."""
+        return build(SandboxTailnet, self._http.run(_core.one(Call("GET", f"{self._path}/tailnet", replay=True))))
+
+    def join_tailnet(self, tailnet: Tailnet) -> SandboxTailnet:
+        """Joins the account's tailnet as a node, or changes how, running or stopped.
+
+        agental's server mints the node a single-use key with the connected client; nothing in
+        the sandbox sees it. It takes a key with network.write that reaches the whole account.
+        """
+        body = json_of(tailnet)
+        return build(SandboxTailnet, self._http.run(_core.one(Call("PUT", f"{self._path}/tailnet", body=body, replay=True))))
+
+    def leave_tailnet(self) -> None:
+        """Takes it off the tailnet: its node is deleted from the tailnet where the client may (devices:core),
+        and joining again joins as a new node. It takes a key with network.write."""
+        self._http.run(_core.one(Call("DELETE", f"{self._path}/tailnet", replay=True)))
 
     def exec(self, command: CommandLine, *, timeout: float | None = None) -> ExecResult:
         """Runs a command and waits for it.
@@ -1919,6 +2001,7 @@ class Sandboxes:
         on_timeout: Literal["delete", "stop", "stop_with_memory"] | None = None,
         allow: list[str] | None = None,
         egress: Egress | None = None,
+        tailnet: Tailnet | None = _UNSET,
         spot: Spot | None = _UNSET,
         ssh_keys: list[str] | None = None,
         tags: Sequence[str] | None = None,
@@ -1992,6 +2075,9 @@ class Sandboxes:
             body["network"] = {"allow": list(allow)}
         if egress is not None:
             body["egress"] = json_of(egress)
+        if tailnet is not _UNSET:
+            # None joins none, whatever its template says; left out, its template's.
+            body["tailnet"] = None if tailnet is None else json_of(tailnet)
         if spot is not _UNSET:
             body["spot"] = None if spot is None else json_of(spot)
         if ssh_keys is not None:
@@ -2996,6 +3082,8 @@ class Agental:
         self.api_keys = ApiKeys(self._http)
         #: The account's secrets, sealed here before they are sent so that only agental's servers can open them: templates and sandboxes use them.
         self.secrets = AccountSecrets(self._http)
+        #: The account's Tailscale OAuth client, its secret sealed here: sandboxes join the account's tailnet with it.
+        self.tailscale = Tailscale(self._http)
         #: The organizations the key's person is in, and the members and invites of a team.
         self.organizations = Organizations(self._http)
         #: Bulk actions on many sandboxes at once: a preview fixes the set, an action acts on exactly it.

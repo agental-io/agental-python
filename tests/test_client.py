@@ -16,6 +16,8 @@ import pytest
 
 from agental import (
     AccountSecrets,
+    Tailnet,
+    Tailscale,
     BURST_REFUSALS,
     Agental,
     AgentalConnectionError,
@@ -3246,3 +3248,66 @@ def test_an_account_secret_is_listed_read_narrowed_and_deleted_and_a_template_us
     assert (script.sent[5].method, script.sent[5].url.path) == ("PUT", "/v1/templates/tpl_0000000000000002/secrets/GITHUB_TOKEN")
     made.secrets.unuse("GITHUB_TOKEN")
     assert (script.sent[6].method, script.sent[6].url.path) == ("DELETE", "/v1/templates/tpl_0000000000000002/secrets/GITHUB_TOKEN")
+
+
+def tailscale_of(agental: Agental) -> Tailscale:
+    return Tailscale(agental._http, [SEALED_VECTORS["root"]["publicKey"]])
+
+
+def test_tailscale_seals_the_clients_secret_here_and_sandboxes_and_templates_join_and_leave_the_tailnet() -> None:
+    key = SEALED_VECTORS["keys"]["key"]
+    connected = {"connected": True, "clientId": "kTest1CNTRL", "sealedTo": [key["kid"]], "connectedAt": "2026-12-02T00:00:00Z", "updatedAt": "2026-12-02T00:00:00Z"}
+    node = {"on": True, "name": "build", "tags": ["tag:ci"], "acceptRoutes": ["10.1.0.0/16"], "exitNode": None, "keepAddress": True, "updatedAt": "2026-12-02T00:00:00Z"}
+    agental, script = scripted(
+        answer(200, {"keys": [key, {**key, "kid": "sk_theirs", "owner": "organization"}]}),
+        answer(200, {"activeOrganizationId": "org_1"}),
+        answer(200, connected),
+        answer(200, connected),
+        answer(204),
+        answer(201, sandbox()),
+        answer(200, node),
+        answer(200, node),
+        answer(204),
+        answer(200, template()),
+        answer(200, {"on": True, "tags": ["tag:ci"], "acceptRoutes": [], "exitNode": None, "keepAddress": False, "updatedAt": None}),
+        answer(204),
+    )
+    tailscale = tailscale_of(agental)
+    assert tailscale.connect("kTest1CNTRL", "tskey-client-kTest1CNTRL-averysecretvalue").client_id == "kTest1CNTRL"
+    assert (script.sent[2].method, script.sent[2].url.path) == ("PUT", "/v1/integrations/tailscale")
+    body = script.body(2)
+    assert (body["clientId"], [each["kid"] for each in body["clientSecret"]]) == ("kTest1CNTRL", [key["kid"]])
+    assert all(b"averysecretvalue" not in sent.content for sent in script.sent)
+    assert tailscale.get().connected
+    tailscale.disconnect()
+    assert (script.sent[4].method, script.sent[4].url.path) == ("DELETE", "/v1/integrations/tailscale")
+
+    made = agental.sandboxes.create(name="build", tailnet=Tailnet(tags=["tag:ci"]))
+    assert script.body(5)["tailnet"] == {"tags": ["tag:ci"]}
+    assert made.join_tailnet(Tailnet(tags=["tag:ci"], accept_routes=["10.1.0.0/16"], keep_address=True)).keep_address
+    assert (script.sent[6].method, script.sent[6].url.path, script.body(6)) == ("PUT", f"/v1/sandboxes/{ID}/tailnet", {"tags": ["tag:ci"], "acceptRoutes": ["10.1.0.0/16"], "keepAddress": True})
+    assert made.tailnet().on
+    made.leave_tailnet()
+    assert (script.sent[8].method, script.sent[8].url.path) == ("DELETE", f"/v1/sandboxes/{ID}/tailnet")
+
+    tpl = agental.templates.get("tpl_0000000000000002")
+    assert tpl.set_tailnet(Tailnet(tags=["tag:ci"])).on
+    assert (script.sent[10].method, script.sent[10].url.path, script.body(10)) == ("PUT", "/v1/templates/tpl_0000000000000002/tailnet", {"tags": ["tag:ci"]})
+    tpl.remove_tailnet()
+    assert (script.sent[11].method, script.sent[11].url.path) == ("DELETE", "/v1/templates/tpl_0000000000000002/tailnet")
+
+
+def test_a_create_with_tailnet_none_joins_none_whatever_its_template_says() -> None:
+    agental, script = scripted(answer(201, sandbox()))
+    agental.sandboxes.create(name="build", tailnet=None)
+    assert script.body(0)["tailnet"] is None
+
+
+def test_tailscale_sends_nothing_for_another_clients_secret_or_a_key_no_known_root_signed() -> None:
+    key = SEALED_VECTORS["keys"]["key"]
+    agental, script = scripted(answer(200, {"keys": [key]}), answer(200, {"activeOrganizationId": "org_1"}))
+    with pytest.raises(AgentalError, match="not Tailscale OAuth client"):
+        tailscale_of(agental).connect("kTest1CNTRL", "tskey-client-kOther1CNTRL-averysecretvalue")
+    with pytest.raises(AgentalError, match="not signed"):
+        agental.tailscale.connect("kTest1CNTRL", "tskey-client-kTest1CNTRL-averysecretvalue")
+    assert all(sent.method == "GET" for sent in script.sent)
