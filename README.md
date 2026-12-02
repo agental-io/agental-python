@@ -459,7 +459,7 @@ print(secret.hosts, secret.used_by, secret.refused)
 
 Setting it again replaces its value everywhere it is used. A value is at least 8 characters. A host is a name such as `api.github.com`, or `*.example.com` for every name under `example.com`, with no scheme, port or path, and a secret has 1 to 10 of them; a name on the Public Suffix List, such as `github.io`, is refused, and so is a wildcard over one. Hosts do not open the template's outbound rule. `refused` names the running sandboxes whose server could not open it, and why: they send the stand-in as it is. `template.secrets.unuse(name)` stops using one, and `agental.secrets.delete(name)` deletes it, from everything that used it.
 
-`template.secrets.set(name, value, hosts=[...])`, which sends the value as it is, still works until a release refuses it, and is not sealed: use `agental.secrets` for anything new.
+`template.secrets.set(name, value, hosts=[...])`, which sent the value as it is, is refused with `ApiError` `value_not_sealed`, and nothing is changed: use `agental.secrets`.
 
 ## Decide what it may reach
 
