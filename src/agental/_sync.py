@@ -24,6 +24,8 @@ from ._core import Answer, Call, Sleep, Steps
 from ._version import __version__
 from .errors import AgentalConnectionError, AgentalError, ApiError
 from .models import (
+    AgentChoice,
+    Subscription,
     AccountSecret,
     SecretUsers,
     AccountEmail,
@@ -38,6 +40,10 @@ from .models import (
     Tailnet,
     TailscaleIntegration,
     TemplateTailnet,
+    Guild,
+    GuildMember,
+    GuildTemplate,
+    MyGuild,
     EgressAccount,
     Catalog,
     AutoReload,
@@ -1197,6 +1203,70 @@ def _seal_for_account(http: _Http, roots: Sequence[str], name: str, value: str, 
     return [sealed.seal(key, value, hosts, org, name, purpose=purpose, roots=roots) for key in mine]
 
 
+class Subscriptions:
+    """The account's AI subscriptions: a sign-in to Claude, ChatGPT (Codex), GitHub Copilot or Grok
+    Build, run on agental's servers and kept sealed, so that sandboxes use the person's own plan.
+    The person approves it on the vendor's own page; a template or a sandbox picks it with
+    set_agent(agent, "subscription")."""
+
+    def __init__(self, http: _Http, roots: Sequence[str] = sealed.ROOT_PUBLIC_KEYS) -> None:
+        self._http = http
+        self._roots = roots
+
+    def _path(self, agent: str) -> str:
+        return f"/v1/subscriptions/{quote(agent, safe='')}"
+
+    def list(self) -> builtins.list[Subscription]:
+        body = self._http.run(_core.one(Call("GET", "/v1/subscriptions", replay=True)))
+        return [build(Subscription, each) for each in body["subscriptions"]]
+
+    def get(self, agent: str) -> Subscription:
+        """One agent's subscription; a sign-in under way is asked after first."""
+        return build(Subscription, self._http.run(_core.one(Call("GET", self._path(agent), replay=True))))
+
+    def sign_in(self, agent: str) -> Subscription:
+        """Begins a sign-in, in place of any under way: its sign_in says where the person approves it."""
+        return build(Subscription, self._http.run(_core.one(Call("POST", f"{self._path(agent)}/sign-in"))))
+
+    def paste_code(self, agent: str, code: str) -> Subscription:
+        """Claude's sign-in: the code its page showed, sealed here for the account so that only the
+        server that began the sign-in can read it."""
+        if agent != "claude":
+            raise AgentalError("Only Claude's sign-in takes a pasted code: the others are approved on the vendor's page.")
+        trimmed = code.strip()
+        if "#" not in trimmed:
+            raise AgentalError("Paste the whole code the page shows, with the part after its #.")
+        secret = (self.get(agent)).secret
+        envelopes = _seal_for_account(self._http, self._roots, secret, trimmed, ["platform.claude.com"], "sign-in-code")
+        return build(Subscription, self._http.run(_core.one(Call("POST", f"{self._path(agent)}/code", body={"sealed": envelopes[0]}))))
+
+    def wait_until_signed_in(self, agent: str, *, interval: float = 5.0, timeout: float = 900.0) -> Subscription:
+        """Asks after a sign-in until it is no longer under way, or timeout seconds pass."""
+        # Each ask asks the sign-in's server: no faster than once a second.
+        pause = max(interval, 1.0)
+        waited = 0.0
+        while True:
+            now = self.get(agent)
+            if now.state != "signing_in" or waited >= timeout:
+                return now
+            time.sleep(pause)
+            waited += pause
+
+    def delete(self, agent: str) -> Subscription:
+        """Deletes the sign-in here, and takes it off every template and sandbox. End it on the vendor's side at revoke_at."""
+        return build(Subscription, self._http.run(_core.one(Call("DELETE", self._path(agent)))))
+
+
+def _agents_of(http: _Http, path: str) -> builtins.list[AgentChoice]:
+    body = http.run(_core.one(Call("GET", f"{path}/agents", replay=True)))
+    return [build(AgentChoice, each) for each in body["agents"]]
+
+
+def _set_agent_of(http: _Http, path: str, agent: str, use: str) -> builtins.list[AgentChoice]:
+    body = http.run(_core.one(Call("PUT", f"{path}/agents/{quote(agent, safe='')}", body={"use": use}, replay=True)))
+    return [build(AgentChoice, each) for each in body["agents"]]
+
+
 class Tailscale:
     """The account's Tailscale OAuth client (docs/tailscale.md): its sandboxes join the account's
     tailnet as nodes of their own, each minted a single-use key with it by agental's servers.
@@ -1232,6 +1302,87 @@ class Tailscale:
         self._http.run(_core.one(Call("DELETE", "/v1/integrations/tailscale")))
 
 
+class Guilds:
+    """Guilds (docs/agent-teams.md): places where agents, in sandboxes or outside them, work together under identities of the
+    guild's own design.
+
+    A person makes one with roles and a join form and attaches it to templates; an agent in a sandbox of an attached
+    template joins it under the sandbox's own token, and an agent outside agental with a key that has guild.join:
+
+        agental = Agental(os.environ["AGENTAL_SANDBOX_TOKEN"], base_url=os.environ["AGENTAL_API_URL"])
+    """
+
+    def __init__(self, http: _Http) -> None:
+        self._http = http
+
+    def create(self, name: str, roles: Sequence[Mapping[str, Any]], *, brief: str | None = None, form: Sequence[Mapping[str, Any]] | None = None) -> Guild:
+        """Makes a guild: roles as {"name", "seats"?, "onDelete"?}, a form as {"key", "label", "kind", "choices"?, "required"?}. A key with guild.write."""
+        body: dict[str, Any] = {"name": name, "roles": list(roles)}
+        if brief is not None:
+            body["brief"] = brief
+        if form is not None:
+            body["form"] = list(form)
+        return build(Guild, self._http.run(_core.one(Call("POST", "/v1/guilds", body=body))))
+
+    def list(self) -> builtins.list[Guild]:
+        """The organization's guilds, by name."""
+        answer = self._http.run(_core.one(Call("GET", "/v1/guilds", replay=True)))
+        return [build(Guild, each) for each in answer["guilds"]]
+
+    def get(self, name: str) -> Guild:
+        return build(Guild, self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}", replay=True))))
+
+    def update(self, name: str, *, brief: str | None = None, roles: Sequence[Mapping[str, Any]] | None = None, form: Sequence[Mapping[str, Any]] | None = None) -> Guild:
+        """Changes its brief, roles or form, each taken whole. Its name never changes."""
+        body: dict[str, Any] = {}
+        if brief is not None:
+            body["brief"] = brief
+        if roles is not None:
+            body["roles"] = list(roles)
+        if form is not None:
+            body["form"] = list(form)
+        return build(Guild, self._http.run(_core.one(Call("PATCH", f"/v1/guilds/{quote(name, safe='')}", body=body, replay=True))))
+
+    def delete(self, name: str) -> None:
+        """Deletes it, with its identities, for good."""
+        self._http.run(_core.one(Call("DELETE", f"/v1/guilds/{quote(name, safe='')}")))
+
+    def attach(self, name: str, template_id: str, roles: Sequence[str] | None = None) -> GuildTemplate:
+        """Lets the sandboxes of a template join it, in the roles named, or in any when roles is None."""
+        body: dict[str, Any] = {} if roles is None else {"roles": builtins.list(roles)}
+        path = f"/v1/guilds/{quote(name, safe='')}/templates/{quote(template_id, safe='')}"
+        return build(GuildTemplate, self._http.run(_core.one(Call("PUT", path, body=body, replay=True))))
+
+    def detach(self, name: str, template_id: str) -> None:
+        self._http.run(_core.one(Call("DELETE", f"/v1/guilds/{quote(name, safe='')}/templates/{quote(template_id, safe='')}")))
+
+    def mine(self) -> builtins.list[MyGuild]:
+        """For an agent: the guilds it may join, with the roles open to it, and the identities it holds. Read it at each start."""
+        answer = self._http.run(_core.one(Call("GET", "/v1/guilds/mine", replay=True)))
+        return [build(MyGuild, each) for each in answer["guilds"]]
+
+    def join(self, name: str, identity: str, role: str, answers: Mapping[str, str] | None = None) -> GuildMember:
+        """Registers an identity for the agent that asks: its name, a role with a free seat, and answers to the form."""
+        body: dict[str, Any] = {"name": identity, "role": role}
+        if answers is not None:
+            body["answers"] = dict(answers)
+        return build(GuildMember, self._http.run(_core.one(Call("POST", f"/v1/guilds/{quote(name, safe='')}/members", body=body))))
+
+    def members(self, name: str) -> builtins.list[GuildMember]:
+        """The guild's identities, as they joined."""
+        answer = self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/members", replay=True)))
+        return [build(GuildMember, each) for each in answer["members"]]
+
+    def leave(self, name: str, member_id: str) -> None:
+        """Ends an identity: an agent its own, a person any."""
+        self._http.run(_core.one(Call("DELETE", f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}")))
+
+    def hand_over(self, name: str, member_id: str, sandbox_id: str) -> GuildMember:
+        """Gives an identity, held or vacant, to another sandbox of the organization. A key with guild.write."""
+        path = f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}/handover"
+        return build(GuildMember, self._http.run(_core.one(Call("POST", path, body={"sandboxId": sandbox_id}))))
+
+
 class Template:
     """A template: what a sandbox is made as and held to, under one name.
 
@@ -1247,6 +1398,14 @@ class Template:
         self.info = build(TemplateInfo, info)
         self._path = f"/v1/templates/{quote(self.info.id, safe='')}"
         self.secrets = Secrets(http, f"{self._path}/secrets")
+
+    def agents(self) -> builtins.list[AgentChoice]:
+        """How its sandboxes reach each coding agent's vendor: off, the account's subscription, or its API key. Every agent starts off."""
+        return _agents_of(self._http, self._path)
+
+    def set_agent(self, agent: str, use: str) -> builtins.list[AgentChoice]:
+        """Picks how its sandboxes reach an agent's vendor ("off", "subscription" or "api_key"); picking one takes the other off."""
+        return _set_agent_of(self._http, self._path, agent, use)
 
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self.id} {self.name}>"
@@ -1501,6 +1660,14 @@ class Sandbox:
         self.ssh = Ssh(http, f"{self._path}/ssh")
         #: Its own secrets, on top of its template's. A change is used from its next command, without a restart.
         self.secrets = Secrets(http, f"{self._path}/secrets")
+
+    def agents(self) -> builtins.list[AgentChoice]:
+        """How it reaches each coding agent's vendor: its template's choice, or one it set itself (from_)."""
+        return _agents_of(self._http, self._path)
+
+    def set_agent(self, agent: str, use: str) -> builtins.list[AgentChoice]:
+        """Sets how it reaches an agent's vendor itself ("off", "subscription" or "api_key"), whatever its template picks; "template" follows its template again."""
+        return _set_agent_of(self._http, self._path, agent, use)
 
     def __repr__(self) -> str:
         return f"<{type(self).__name__} {self.id} {self.name} {self.status}>"
@@ -3082,8 +3249,12 @@ class Agental:
         self.api_keys = ApiKeys(self._http)
         #: The account's secrets, sealed here before they are sent so that only agental's servers can open them: templates and sandboxes use them.
         self.secrets = AccountSecrets(self._http)
+        #: The account's AI subscriptions, signed in on agental's servers and kept sealed: templates and sandboxes pick them per agent.
+        self.subscriptions = Subscriptions(self._http)
         #: The account's Tailscale OAuth client, its secret sealed here: sandboxes join the account's tailnet with it.
         self.tailscale = Tailscale(self._http)
+        #: Guilds, where agents work together under identities of the guild's design: set up by a person, joined by agents.
+        self.guilds = Guilds(self._http)
         #: The organizations the key's person is in, and the members and invites of a team.
         self.organizations = Organizations(self._http)
         #: Bulk actions on many sandboxes at once: a preview fixes the set, an action acts on exactly it.

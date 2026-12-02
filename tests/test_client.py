@@ -16,6 +16,7 @@ import pytest
 
 from agental import (
     AccountSecrets,
+    Subscriptions,
     Tailnet,
     Tailscale,
     BURST_REFUSALS,
@@ -1806,6 +1807,40 @@ def test_with_no_key_given_a_client_uses_the_agental_commands_sign_in_for_that_a
         Agental()
 
 
+def test_a_guild_is_made_attached_joined_listed_left_and_handed_over_by_calls_of_their_own() -> None:
+    guild = {"id": "gld_1", "name": "marketing", "brief": "", "roles": [{"name": "reviewer", "seats": 2, "onDelete": "release"}], "form": [], "templates": [], "paused": None, "createdAt": "t", "updatedAt": "t"}
+    member = {"id": "gmb_1", "name": "Atlas", "role": "reviewer", "answers": {}, "holder": "sandbox", "sandboxId": "sbx_1", "joinedAt": "t"}
+    agental, script = scripted(
+        answer(201, guild),
+        answer(200, {"templateId": "tpl_1", "roles": ["reviewer"]}),
+        answer(201, member),
+        answer(200, {"members": [member]}),
+        answer(200, {"guilds": [{"guild": guild, "rolesOpen": None, "held": [member]}]}),
+        answer(200, {**member, "sandboxId": "sbx_2"}),
+        httpx.Response(204),
+    )
+    made = agental.guilds.create("marketing", [{"name": "reviewer", "seats": 2}])
+    assert made.roles[0].on_delete == "release"
+    assert agental.guilds.attach("marketing", "tpl_1", ["reviewer"]).roles == ["reviewer"]
+    assert agental.guilds.join("marketing", "Atlas", "reviewer").sandbox_id == "sbx_1"
+    assert [one.name for one in agental.guilds.members("marketing")] == ["Atlas"]
+    assert agental.guilds.mine()[0].held[0].name == "Atlas"
+    assert agental.guilds.hand_over("marketing", "gmb_1", "sbx_2").sandbox_id == "sbx_2"
+    agental.guilds.leave("marketing", "gmb_1")
+    assert [(one.method, one.url.path) for one in script.sent] == [
+        ("POST", "/v1/guilds"),
+        ("PUT", "/v1/guilds/marketing/templates/tpl_1"),
+        ("POST", "/v1/guilds/marketing/members"),
+        ("GET", "/v1/guilds/marketing/members"),
+        ("GET", "/v1/guilds/mine"),
+        ("POST", "/v1/guilds/marketing/members/gmb_1/handover"),
+        ("DELETE", "/v1/guilds/marketing/members/gmb_1"),
+    ]
+    assert script.body(0) == {"name": "marketing", "roles": [{"name": "reviewer", "seats": 2}]}
+    assert script.body(2) == {"name": "Atlas", "role": "reviewer"}
+    assert script.body(5) == {"sandboxId": "sbx_2"}
+
+
 def test_a_webhook_is_taken_for_agentals_only_with_the_signature_its_secret_gives_its_body() -> None:
     body = json.dumps({"event": "sandbox.stopped", "data": {"id": "sbx_1"}})
     signature = "sha256=" + hmac.new(b"whsec_1", body.encode(), hashlib.sha256).hexdigest()
@@ -3311,3 +3346,27 @@ def test_tailscale_sends_nothing_for_another_clients_secret_or_a_key_no_known_ro
     with pytest.raises(AgentalError, match="not signed"):
         agental.tailscale.connect("kTest1CNTRL", "tskey-client-kTest1CNTRL-averysecretvalue")
     assert all(sent.method == "GET" for sent in script.sent)
+
+
+SUBSCRIPTION = {"agent": "claude", "secret": "CLAUDE_CODE_OAUTH_TOKEN", "state": "signing_in", "signIn": {"userCode": None, "verificationUrl": None, "authorizeUrl": "https://claude.com/x", "expiresAt": ""}, "expiresAt": None, "renewAfter": None, "account": None, "why": None, "signedInAt": None, "revokeAt": ""}
+
+
+def test_a_subscription_is_signed_in_and_claudes_pasted_code_is_sealed_here_for_sign_in_code_alone() -> None:
+    key = SEALED_VECTORS["keys"]["key"]
+    agental, script = scripted(
+        answer(201, SUBSCRIPTION),
+        answer(200, SUBSCRIPTION),
+        answer(200, {"keys": [key]}),
+        answer(200, {"activeOrganizationId": "org_1"}),
+        answer(200, {**SUBSCRIPTION, "state": "signed_in", "signIn": None}),
+    )
+    subscriptions = Subscriptions(agental._http, [SEALED_VECTORS["root"]["publicKey"]])
+    started = subscriptions.sign_in("claude")
+    assert started.sign_in is not None and started.sign_in.authorize_url == "https://claude.com/x"
+    assert (script.sent[0].method, script.sent[0].url.path) == ("POST", "/v1/subscriptions/claude/sign-in")
+    with pytest.raises(AgentalError):
+        subscriptions.paste_code("claude", "no-state-part")
+    assert subscriptions.paste_code("claude", " pasted-code#state ").state == "signed_in"
+    assert (script.sent[4].method, script.sent[4].url.path) == ("POST", "/v1/subscriptions/claude/code")
+    assert script.body(4)["sealed"]["kid"] == key["kid"]
+    assert b"pasted-code" not in script.sent[4].content

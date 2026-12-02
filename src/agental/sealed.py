@@ -29,7 +29,7 @@ from .errors import AgentalError
 SEALED_SUITE = "x25519-hkdf-sha256-aes256gcm"
 """The one suite envelopes are sealed with."""
 
-SEALED_PURPOSES = ("variable", "tailscale-oauth")
+SEALED_PURPOSES = ("variable", "tailscale-oauth", "sign-in-code")
 """The uses a value can be sealed for: a box uses it for that alone."""
 
 ROOT_PUBLIC_KEYS: Sequence[str] = ("jNdFf3FKdbFQ5J-1e_NE7ZzuaNPRdci-mzlGj384Rmw",)

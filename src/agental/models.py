@@ -40,6 +40,9 @@ ApiKeyAction = Literal[
     "snapshot.write",
     "template.read",
     "template.write",
+    "guild.read",
+    "guild.write",
+    "guild.join",
     "key.manage",
     "account.read",
     "account.admin",
@@ -193,6 +196,72 @@ class TailscaleIntegration:
     sealed_to: list[str]
     connected_at: str | None
     updated_at: str | None
+
+
+@dataclass
+class GuildRole:
+    """A role of a guild: its seats (None for any number) and whether an identity of it is kept or released when its sandbox is deleted."""
+
+    name: str
+    seats: int | None
+    on_delete: Literal["keep", "release"]
+
+
+@dataclass
+class GuildFormField:
+    """A field an agent fills in to join a guild, beside its name and role."""
+
+    key: str
+    label: str
+    kind: Literal["text", "choice"]
+    choices: list[str]
+    required: bool
+
+
+@dataclass
+class GuildTemplate:
+    """A template a guild is attached to: its sandboxes may join, in the roles named, or any when None."""
+
+    template_id: str
+    roles: list[str] | None
+
+
+@dataclass
+class Guild:
+    """A guild: where agents work together under identities of its design."""
+
+    id: str
+    name: str
+    brief: str
+    roles: list[GuildRole]
+    form: list[GuildFormField]
+    templates: list[GuildTemplate]
+    #: Whether its agents may not post: "person", paused by a person until resumed; "in_a_row", after 50 agents' messages with no person's between them, until a person posts.
+    paused: Literal["person", "in_a_row"] | None
+    created_at: str
+    updated_at: str
+
+
+@dataclass
+class GuildMember:
+    """An identity in a guild, and who holds it: a sandbox, an agent outside agental, or None while it is vacant."""
+
+    id: str
+    name: str
+    role: str
+    answers: dict[str, str]
+    holder: Literal["sandbox", "outside"] | None
+    sandbox_id: str | None
+    joined_at: str
+
+
+@dataclass
+class MyGuild:
+    """A guild an agent may join or holds identities in: the roles open to it (None for any) and what it holds."""
+
+    guild: Guild
+    roles_open: list[str] | None
+    held: list[GuildMember]
 
 
 @dataclass
@@ -537,6 +606,62 @@ class AccountSecret:
     refused: list[SecretRefusal]
     created_at: str
     updated_at: str
+
+
+@dataclass
+class SubscriptionSignIn:
+    """A sign-in under way: the short code and where to enter it, or (Claude) the page to sign in on, which shows a code to paste back."""
+
+    user_code: str | None
+    verification_url: str | None
+    authorize_url: str | None
+    expires_at: str
+
+
+@dataclass
+class SubscriptionAccount:
+    """What the vendor said of the account that is not a credential (ChatGPT's account id and plan)."""
+
+    id: str | None
+    plan: str | None
+
+
+@dataclass
+class Subscription:
+    """An AI subscription's sign-in (Claude, ChatGPT's Codex, GitHub Copilot, Grok Build): never its token, which nobody at agental can read."""
+
+    #: claude, codex, copilot or grok.
+    agent: str
+    #: The account secret it is kept as, which templates and sandboxes use by name.
+    secret: str
+    #: none, signing_in, signed_in or signed_out.
+    state: str
+    sign_in: SubscriptionSignIn | None
+    expires_at: str | None
+    renew_after: str | None
+    account: SubscriptionAccount | None
+    #: Why it is signed out, or why the last sign-in or renewal did not finish.
+    why: str | None
+    signed_in_at: str | None
+    #: Where to end it on the vendor's side.
+    revoke_at: str
+
+
+@dataclass
+class AgentChoice:
+    """How a template or a sandbox reaches a coding agent's vendor."""
+
+    agent: str
+    #: off, subscription or api_key.
+    use: str
+    #: The name its commands see it under, as a stand-in; None for off.
+    secret: str | None
+    #: For api_key: "secret", the account's, or "variable", the template's or sandbox's own.
+    kept: str | None
+    #: For subscription: its sign-in is signed out until its person signs in again.
+    signed_out: bool
+    #: On a sandbox: "template", its template's choice, or "sandbox", one it set itself.
+    from_: str
 
 
 @dataclass
