@@ -432,9 +432,31 @@ print(sandbox.template().up_to_date)  # False
 template.apply()  # every running sandbox on it, or apply([sandbox.id])
 ```
 
-`set_start("medium", ttl_seconds=7200)` has the template's sandboxes run for two hours after each start. `snapshot_id` left out or `None` is a new machine. `ttl_seconds` left out stays as it was, and `None` is the deployment's default. Sandboxes made before keep their size, their disk and their time limit.
+`set_start("medium", ttl_seconds=7200)` has the template's sandboxes run for two hours after each start. `snapshot_id` left out or `None` is a new machine; `image` starts them from one of your images (see below). `ttl_seconds` left out stays as it was, and `None` is the deployment's default. Sandboxes made before keep their size, their disk and their time limit.
 
 Values are read one at a time with `secrets.get(name)` and `secrets.read_file(path)`; `variables()` and `files()` give names and paths only. `sandbox.set_template(other)` puts a sandbox on another template, which it has from its next command. A template that sandboxes are on cannot be deleted.
+
+## Your own images
+
+Build an image from a Dockerfile that starts `FROM agental` (or `FROM agental:full`), and make sandboxes from it. The folder is packed without what its `.dockerignore` leaves out and without `.git`, uploaded straight to agental's bucket, and built in a sandbox of your own, charged as one.
+
+```python
+build = agental.images.build("my-app", ".", args={"NODE_ENV": "production"})
+for text in build.follow():  # its log, until it ends
+    print(text, end="")
+if build.state != "ready":
+    raise RuntimeError(build.info.failure.message if build.info.failure else build.state)
+
+sandbox = agental.sandboxes.create(image="my-app")  # its current build; "my-app@3" pins build 3
+template.set_start("medium", image="my-app")  # every sandbox of the template starts from it
+```
+
+- `build()` makes the image where there is none, and answers the build as it starts. A Dockerfile line agental does not build is refused before anything is sent, as an `ApiError` `dockerfile_unsupported` with its `line` and `instruction`; a build of the image already under way, as `build_under_way`. `dockerfile=` names another Dockerfile, as `docker build -f` does.
+- `args` are the `ARG` values: given to the steps, kept nowhere, and shown as `***` in the log where a step prints one of 6 or more characters.
+- Each `COPY` and `ADD` is sent with a hash of what it copies, so a build starts from the last step an earlier one left unchanged.
+- `build.wait()` answers it once it has ended, ready or failed; `wait(on_output=print)` hands out its log meanwhile. Leaving `follow()` or the wait stops the following, never the build: `build.cancel()` does that.
+- `images.list()`, `get(name)` (its builds, and what uses it), `create(name)`, `delete(name)`; `images.builds(name)` and `images.get_build(name, number)` for a build, with `refresh()`, `logs(from_=...)` and `delete()` once it has ended. A delete of something in use is refused with `image_in_use`, whose `used_by` says what holds it.
+- In `AsyncAgental`, `follow()` is an async iterator: `async for text in build.follow()`. The folder is read in the event loop's thread.
 
 ## Keep a secret out of the sandbox
 
@@ -718,7 +740,7 @@ except ApiError as error:
         raise
 ```
 
-- `ApiError` is the API's own refusal, with `status`, `code` and `message`. Decide from `code`. A start refused for its burst also has `fee_micros` and `retry_after_seconds`: see [How many you run](#how-many-you-run-and-how-fast-you-start-them).
+- `ApiError` is the API's own refusal, with `status`, `code` and `message`. Decide from `code`. A start refused for its burst also has `fee_micros` and `retry_after_seconds`: see [How many you run](#how-many-you-run-and-how-fast-you-start-them). A Dockerfile refused with `dockerfile_unsupported` has its `line` and `instruction`, and a delete refused with `image_in_use` has `used_by`, what holds the image.
 - `ProxyError` is a 502, a 504 or any error with no code in it: something in front of the API answered, and the request may still be running.
 - `AgentalConnectionError` is the API not being reached. `AgentalTimeoutError` is a wait that ran out.
 - `AgentSilentError`, an `AgentalConnectionError` with `code` `agent_silent`, is a command's output that cannot be read because the agent in the sandbox that runs its commands is not answering. The command is not ended by it.

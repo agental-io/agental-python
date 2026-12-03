@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .errors import AgentalConnectionError, AgentalError, AgentSilentError, AgentalTimeoutError, ApiError, ProxyError
-from .models import Command, CommandOutputEvent, ExecEvent, TerminalExit, build
+from .models import Command, CommandOutputEvent, ExecEvent, ImageUsers, TerminalExit, build
 
 DEFAULT_BASE_URL = "https://agental.io"
 
@@ -117,7 +117,7 @@ def error_of(status: int, text: str) -> AgentalError:
             room = error.get("regionsWithRoom")
             regions = [one for one in room if isinstance(one, str)] if isinstance(room, list) else None
             fee, after, refused, url = error.get("feeMicros"), error.get("retryAfterSeconds"), error.get("refusedLastHour"), error.get("limitsUrl")
-            offset = error.get("offset")
+            offset, line, instruction, used_by = error.get("offset"), error.get("line"), error.get("instruction"), error.get("usedBy")
             return ApiError(
                 status,
                 error["code"],
@@ -128,6 +128,9 @@ def error_of(status: int, text: str) -> AgentalError:
                 refused_last_hour=refused if isinstance(refused, int) and not isinstance(refused, bool) else None,
                 limits_url=url if isinstance(url, str) else None,
                 offset=offset if isinstance(offset, int) and not isinstance(offset, bool) else None,
+                line=line if isinstance(line, int) and not isinstance(line, bool) else None,
+                instruction=instruction if isinstance(instruction, str) else None,
+                used_by=build(ImageUsers, used_by) if isinstance(used_by, dict) else None,
             )
     except (ValueError, AttributeError, KeyError, TypeError):
         pass

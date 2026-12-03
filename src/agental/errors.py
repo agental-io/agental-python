@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .models import ImageUsers
+
 
 class AgentalError(Exception):
     """Every error this SDK raises is one of these."""
@@ -26,6 +31,9 @@ class ApiError(AgentalError):
         refused_last_hour: int | None = None,
         limits_url: str | None = None,
         offset: int | None = None,
+        line: int | None = None,
+        instruction: str | None = None,
+        used_by: ImageUsers | None = None,
     ) -> None:
         super().__init__(message)
         self.status = status
@@ -50,6 +58,12 @@ class ApiError(AgentalError):
         self.limits_url = limits_url
         #: On a write of a command's stdin refused with stdin_offset: the offset to send from. None on any other error.
         self.offset = offset
+        #: On dockerfile_unsupported: the Dockerfile's line refused, from 1. None for the whole file, and on any other error.
+        self.line = line
+        #: On dockerfile_unsupported: the instruction refused, upper case. None for the whole file, and on any other error.
+        self.instruction = instruction
+        #: On image_in_use: what holds the image or build, which has to go first. None on any other error.
+        self.used_by = used_by
 
 
 #: The codes a create, fork or start is refused with, with the status 429, for its account's plan.

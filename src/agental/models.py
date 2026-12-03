@@ -12,7 +12,8 @@ from typing import Any, Literal, TypeVar
 Size = Literal["tiny", "small", "medium", "large"]
 #: What a sandbox may reach outside itself: everything, nothing, or only the addresses it is given.
 Outbound = Literal["open", "blocked", "allowlist"]
-#: Something an API key may be made to do, or "*" for everything, now and later.
+#: Something an API key may do, or "*" for everything, now and later. guild.as-person is held only by an app a person
+#: allowed to post in their guilds as them: the API refuses it when a key is made.
 ApiKeyAction = Literal[
     "sandbox.read",
     "sandbox.create",
@@ -43,6 +44,7 @@ ApiKeyAction = Literal[
     "guild.read",
     "guild.write",
     "guild.join",
+    "guild.as-person",
     "key.manage",
     "account.read",
     "account.admin",
@@ -211,6 +213,8 @@ class GuildRole:
     posts_per_minute: int | None
     #: The roles a holder may post to; None for everyone.
     posts_to: list[str] | None
+    #: Its address in the guild's mail domain: mail to it from the organization's people becomes a request to the role. None where there is no mail domain.
+    address: str | None = None
 
 
 @dataclass
@@ -233,6 +237,13 @@ class GuildTemplate:
 
 
 @dataclass
+class GuildMailDomain:
+    """A guild's mail: the domain every identity's and role's address ends in."""
+
+    domain: str
+
+
+@dataclass
 class Guild:
     """A guild: where agents work together under identities of its design."""
 
@@ -246,6 +257,8 @@ class Guild:
     paused: Literal["person", "in_a_row"] | None
     created_at: str
     updated_at: str
+    #: Its mail: the organization's people mail an identity or a role, and each mail becomes a request. None where the deployment offers no mail.
+    mail: GuildMailDomain | None = None
 
 
 @dataclass
@@ -259,6 +272,23 @@ class GuildMember:
     holder: Literal["sandbox", "outside"] | None
     sandbox_id: str | None
     joined_at: str
+    #: Its address in the guild's mail domain: mail to it becomes a request to it, waiting for whoever holds it. None where there is none.
+    address: str | None = None
+
+
+@dataclass
+class GuildWaiting:
+    """What a new identity owes as it joins: open requests to it or its role, and how many came by mail."""
+
+    requests: int
+    by_mail: int
+
+
+@dataclass
+class JoinedGuildMember(GuildMember):
+    """An identity as it was just joined, with what was asked of it before it came."""
+
+    waiting: GuildWaiting | None = None
 
 
 @dataclass
@@ -277,6 +307,8 @@ class GuildSender:
     kind: Literal["member", "person", "key"]
     member_id: str | None
     name: str
+    #: For a person's message posted through an app they allowed to post in their guilds as them, the app's name; None for one posted directly.
+    via: str | None = None
 
 
 @dataclass
@@ -306,6 +338,32 @@ class GuildMessage:
     kind: Literal["message", "request", "answer"]
     answers: str | None
     request: GuildRequestState | None
+    #: The mail this request came by, readable with Guilds.mail_raw for 7 days; the request's text outlives it.
+    mail_id: str | None = None
+
+
+@dataclass
+class GuildMail:
+    """A mail a guild received in the last 7 days, and the request it became."""
+
+    id: str
+    #: The address it was sent to.
+    to: str
+    from_: str | None
+    subject: str | None
+    size_bytes: int
+    attachments: list[EmailAttachment]
+    received_at: str
+    request_id: str | None
+    request: GuildRequestState | None
+
+
+@dataclass
+class GuildMailList:
+    """A page of a guild's mail, newest first. Pass next_cursor as cursor for the page after it."""
+
+    mail: list[GuildMail]
+    next_cursor: str | None
 
 
 @dataclass
@@ -3423,3 +3481,185 @@ class OffloadSetting:
     enabled: bool
     #: How used a server of the organization's may be, in memory, CPU or disk, and still take a new sandbox while offload is on.
     over_percent: int
+
+
+@dataclass
+class ImageUserTemplate:
+    """A template that names an image, following its current build or pinning one."""
+
+    id: str
+    name: str
+
+
+@dataclass
+class ImageUserSandbox:
+    """A sandbox made from an image: not deleted, or deleted and kept for its snapshots."""
+
+    id: str
+    name: str
+    status: str
+
+
+@dataclass
+class ImageUserSnapshot:
+    """A snapshot of a sandbox made from an image."""
+
+    id: str
+    sandbox_id: str
+
+
+@dataclass
+class ImageUserSnapshotCopy:
+    """A snapshot whose copy in agental's bucket was made from an image."""
+
+    snapshot_id: str
+
+
+@dataclass
+class ImageUserArchive:
+    """A stopped sandbox whose archive in agental's bucket was made from an image."""
+
+    sandbox_id: str
+
+
+@dataclass
+class ImageUsers:
+    """What holds an image or a build: while anything does, it is not deleted. On ApiError image_in_use, as used_by."""
+
+    templates: list[ImageUserTemplate]
+    sandboxes: list[ImageUserSandbox]
+    snapshots: list[ImageUserSnapshot]
+    snapshot_copies: list[ImageUserSnapshotCopy]
+    archives: list[ImageUserArchive]
+
+
+@dataclass
+class ImageCurrentBuild:
+    """The build of an image that a sandbox naming the image without a number is made from, in one home."""
+
+    number: int
+    #: The line of agental's base it is built on: full, or the basic base's line, as 1.
+    base_line: str
+    base_version: str
+    #: What its Dockerfile's last WORKDIR set, where every command of its sandboxes starts. None where none.
+    workdir: str | None
+    #: What its Dockerfile's last USER set, who every command of its sandboxes runs as. None for root.
+    user: str | None
+    #: The ports its Dockerfile's EXPOSE listed. Nothing is opened by them.
+    ports: list[int]
+    #: The names its ENV set, never their values.
+    env_names: list[str]
+    stored_bytes: int | None
+    ended_at: str | None
+
+
+@dataclass
+class ImageCurrentBuilds:
+    """An image's current build in each home: hosted, on agental's servers, and own, your organization's own."""
+
+    hosted: ImageCurrentBuild | None
+    own: ImageCurrentBuild | None
+
+
+@dataclass
+class Image:
+    """One of your organization's images, built from a Dockerfile that starts FROM agental."""
+
+    name: str
+    created_at: str
+    current: ImageCurrentBuilds
+    #: The number of its build under way, None when none is.
+    building: int | None
+    #: What its ready builds take in agental's bucket.
+    stored_bytes: int
+
+
+@dataclass
+class ImageBuildSummary:
+    """One build of an image, as the image lists it."""
+
+    number: int
+    #: hosted or own.
+    home: str
+    #: building, ready, failed or removed.
+    state: str
+    created_at: str
+    ended_at: str | None
+
+
+@dataclass
+class ImageDetail(Image):
+    """An image as images.get() reads it: with every build's number and state, newest first, and what holds it."""
+
+    builds: list[ImageBuildSummary]
+    #: What holds it: while anything does, it is not deleted.
+    used_by: ImageUsers
+
+
+@dataclass
+class ImageBuildStep:
+    """A step of a build: its instruction and line, and its text's hash. The text itself is not kept."""
+
+    instruction: str
+    #: Its first line in the Dockerfile, from 1.
+    line: int
+    #: SHA-256 of its text, in hex.
+    hash: str
+
+
+@dataclass
+class ImageBuildFailure:
+    """Why a build failed, in agental's words: what a step printed is in its log."""
+
+    #: As step_failed, copy_changed or cancelled.
+    code: str
+    message: str
+    #: The Dockerfile's line of the step it stopped at, where one did.
+    line: int | None
+
+
+@dataclass
+class ImageBuildInfo:
+    """One build of an image: its state, base, steps (each its instruction, line and hash, never its text) and why it failed."""
+
+    id: str
+    image: str
+    #: From 1 for its image: a sandbox pins it as my-app@3.
+    number: int
+    #: Where it is built and kept: hosted, on agental's servers.
+    home: Literal["hosted", "own"]
+    #: building until it ends ready or failed; removed once it is deleted, its files gone.
+    state: Literal["building", "ready", "failed", "removed"]
+    base_line: str
+    base_version: str
+    dockerfile_hash: str
+    context_hash: str
+    steps: list[ImageBuildStep]
+    workdir: str | None
+    user: str | None
+    ports: list[int]
+    env_names: list[str]
+    #: The bytes it is kept in, once ready.
+    stored_bytes: int | None
+    #: account for a build you asked for, agental for one it made again on a new base.
+    asked_by: str
+    created_at: str
+    ended_at: str | None
+    #: Why it failed. None unless it failed.
+    failure: ImageBuildFailure | None
+
+
+@dataclass
+class ImageBuildLog:
+    """A part of a build's log: output from from_, and next to read on from."""
+
+    #: What its steps printed, both streams as they came, with agental's own line naming each step.
+    output: str
+    #: Where output begins, in characters from the log's start.
+    from_: int
+    #: Where the log ends now: read on from it.
+    next: int
+    #: How many characters from its start are no longer kept.
+    dropped: int
+    #: The build's state: its log grows while it is building.
+    state: Literal["building", "ready", "failed", "removed"]

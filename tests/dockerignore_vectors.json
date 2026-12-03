@@ -1,0 +1,443 @@
+{
+  "about": "Which paths of a folder BuildKit sends to a build under a .dockerignore, answered by BuildKit's own code: the folder made from files (a path ending in / is an empty folder), the text read by moby/patternmatcher v0.6.1's ignorefile.ReadAll, and walked by tonistiigi/fsutil's Walk with those ExcludePatterns; included says, for each file and folder made, whether it was sent, and refused marks a .dockerignore Docker refuses. The agental command's packer (src/image-context.ts) and the SDKs' are held to this file, byte for byte the same in each. On top of it, every packer leaves out .git and packs the Dockerfile and its ignore file.",
+  "cases": [
+    {
+      "why": "a pattern matches at the top only, and what is below a folder left out goes with it",
+      "dockerignore": "*.log\nbuild\n",
+      "files": ["a.log","sub/b.log","build/out.bin","build/deep/x","src/build/y","builder","keep.txt"],
+      "included": {
+        "a.log": false,
+        "build": false,
+        "build/deep": false,
+        "build/deep/x": false,
+        "build/out.bin": false,
+        "builder": true,
+        "keep.txt": true,
+        "src": true,
+        "src/build": true,
+        "src/build/y": true,
+        "sub": true,
+        "sub/b.log": true
+      }
+    },
+    {
+      "why": "comments start at the line's first character; blank lines and spaces around a pattern are dropped",
+      "dockerignore": "# a comment\n\n   \t\n  *.tmp  \n#not.txt\n  #lead.txt\n",
+      "files": ["a.tmp","#not.txt","#lead.txt","plain.txt"],
+      "included": {
+        "#lead.txt": false,
+        "#not.txt": true,
+        "a.tmp": false,
+        "plain.txt": true
+      }
+    },
+    {
+      "why": "! brings back what an earlier pattern left out, and the last pattern that matches wins",
+      "dockerignore": "*.md\n!README.md\n!CHANGES.md\nCHANGES.md\n",
+      "files": ["a.md","README.md","CHANGES.md","docs/a.md"],
+      "included": {
+        "CHANGES.md": false,
+        "README.md": true,
+        "a.md": false,
+        "docs": true,
+        "docs/a.md": true
+      }
+    },
+    {
+      "why": "an exception before the pattern it excepts does nothing",
+      "dockerignore": "!a.txt\n*.txt\n",
+      "files": ["a.txt","b.txt","c.bin"],
+      "included": {
+        "a.txt": false,
+        "b.txt": false,
+        "c.bin": true
+      }
+    },
+    {
+      "why": "spaces after ! are dropped",
+      "dockerignore": "*.txt\n!   keep.txt\n",
+      "files": ["a.txt","keep.txt"],
+      "included": {
+        "a.txt": false,
+        "keep.txt": true
+      }
+    },
+    {
+      "why": "a leading / is the folder's top, as no slash is",
+      "dockerignore": "/build\n  /dist/*.js\n",
+      "files": ["build/a","src/build/b","dist/a.js","dist/a.css","src/dist/a.js"],
+      "included": {
+        "build": false,
+        "build/a": false,
+        "dist": true,
+        "dist/a.css": true,
+        "dist/a.js": false,
+        "src": true,
+        "src/build": true,
+        "src/build/b": true,
+        "src/dist": true,
+        "src/dist/a.js": true
+      }
+    },
+    {
+      "why": "patterns are cleaned: . parts, .. parts and a trailing / go",
+      "dockerignore": "./c\na/../b\nd/\ne//f\n",
+      "files": ["c","b","a/b","d/x","e/f","e/g"],
+      "included": {
+        "a": true,
+        "a/b": true,
+        "b": false,
+        "c": false,
+        "d": false,
+        "d/x": false,
+        "e": true,
+        "e/f": false,
+        "e/g": true
+      }
+    },
+    {
+      "why": "spaces are trimmed again after cleaning, so ./ a is a, and ./ !b an exception",
+      "dockerignore": "./ a\n*.txt\n./ !b.txt\n",
+      "files": ["a","b.txt","c.txt"],
+      "included": {
+        "a": false,
+        "b.txt": true,
+        "c.txt": false
+      }
+    },
+    {
+      "why": "* and ? match within one part, never a /",
+      "dockerignore": "*/x\n?.txt\n",
+      "files": ["a/x","b/c/x","d/x/y","x","a.txt","ab.txt","e/b.txt"],
+      "included": {
+        "a": true,
+        "a.txt": false,
+        "a/x": false,
+        "ab.txt": true,
+        "b": true,
+        "b/c": true,
+        "b/c/x": true,
+        "d": true,
+        "d/x": false,
+        "d/x/y": false,
+        "e": true,
+        "e/b.txt": true,
+        "x": true
+      }
+    },
+    {
+      "why": "** matches any number of parts, none included",
+      "dockerignore": "**/*.pyc\na/**/b\n",
+      "files": ["x.pyc","p/q/x.pyc","a/b","a/x/b","a/x/y/b","a/xb","ab"],
+      "included": {
+        "a": true,
+        "a/b": false,
+        "a/x": true,
+        "a/x/b": false,
+        "a/x/y": true,
+        "a/x/y/b": false,
+        "a/xb": true,
+        "ab": true,
+        "p": true,
+        "p/q": true,
+        "p/q/x.pyc": false,
+        "x.pyc": false
+      }
+    },
+    {
+      "why": "** alone leaves everything out, and an exception brings a folder and all below it back",
+      "dockerignore": "**\n!keep\n",
+      "files": ["anything","deep/er/file","keep/x","keep/y/z","keeper"],
+      "included": {
+        "anything": false,
+        "deep": false,
+        "deep/er": false,
+        "deep/er/file": false,
+        "keep": true,
+        "keep/x": true,
+        "keep/y": true,
+        "keep/y/z": true,
+        "keeper": false
+      }
+    },
+    {
+      "why": "a folder left out with an exception below it: what the exception matches comes back, with its folders",
+      "dockerignore": "node_modules\n!node_modules/keep/**\n",
+      "files": ["node_modules/a.js","node_modules/keep/a.js","node_modules/keep/sub/b.js","node_modules/other/c.js"],
+      "included": {
+        "node_modules": true,
+        "node_modules/a.js": false,
+        "node_modules/keep": true,
+        "node_modules/keep/a.js": true,
+        "node_modules/keep/sub": true,
+        "node_modules/keep/sub/b.js": true,
+        "node_modules/other": false,
+        "node_modules/other/c.js": false
+      }
+    },
+    {
+      "why": "a folder left out with no exception below it is not walked at all",
+      "dockerignore": "vendor\n!src/keep\n",
+      "files": ["vendor/keep","vendor/src/keep","src/keep","src/other"],
+      "included": {
+        "src": true,
+        "src/keep": true,
+        "src/other": true,
+        "vendor": false,
+        "vendor/keep": false,
+        "vendor/src": false,
+        "vendor/src/keep": false
+      }
+    },
+    {
+      "why": "Docker's ** at the end of a pattern is a prefix, and at the start a suffix, of the whole path",
+      "dockerignore": "foo**\n**bar\n",
+      "files": ["foo","foobar.txt","foodir/x","xfoo","bar","xbar","a/xbar","barx"],
+      "included": {
+        "a": true,
+        "a/xbar": false,
+        "bar": false,
+        "barx": true,
+        "foo": false,
+        "foobar.txt": false,
+        "foodir": false,
+        "foodir/x": false,
+        "xbar": false,
+        "xfoo": true
+      }
+    },
+    {
+      "why": "**/name matches the name at the top and at any depth",
+      "dockerignore": "**/temp\n**/cache*\n",
+      "files": ["temp","a/temp","a/b/temp","atemp","cache1","x/cache.db","x/y/cachedir/z"],
+      "included": {
+        "a": true,
+        "a/b": true,
+        "a/b/temp": false,
+        "a/temp": false,
+        "atemp": true,
+        "cache1": false,
+        "temp": false,
+        "x": true,
+        "x/cache.db": false,
+        "x/y": true,
+        "x/y/cachedir": false,
+        "x/y/cachedir/z": false
+      }
+    },
+    {
+      "why": "character classes, ranges and a ^ that negates",
+      "dockerignore": "[ab].txt\n[^a-c]x\n[0-9][0-9].log\n",
+      "files": ["a.txt","b.txt","c.txt","ax","dx","zx","12.log","1a.log"],
+      "included": {
+        "12.log": false,
+        "1a.log": true,
+        "a.txt": false,
+        "ax": true,
+        "b.txt": false,
+        "c.txt": true,
+        "dx": false,
+        "zx": false
+      }
+    },
+    {
+      "why": "a backslash before punctuation makes it itself",
+      "dockerignore": "\\*.txt\nq\\?\n\\[x\\]\n",
+      "files": ["*.txt","a.txt","q?","qa","[x]","x"],
+      "included": {
+        "*.txt": false,
+        "[x]": false,
+        "a.txt": true,
+        "q?": false,
+        "qa": true,
+        "x": true
+      }
+    },
+    {
+      "why": "characters that mean something in a regular expression are themselves",
+      "dockerignore": "a+b(1).txt\n$x{y}|z\n.env\n",
+      "files": ["a+b(1).txt","aab1.txt","$x{y}|z",".env","xenv"],
+      "included": {
+        "$x{y}|z": false,
+        ".env": false,
+        "a+b(1).txt": false,
+        "aab1.txt": true,
+        "xenv": true
+      }
+    },
+    {
+      "why": ".* matches every name that starts with a dot, at the top",
+      "dockerignore": ".*\n",
+      "files": [".env",".config/x","a/.env","env"],
+      "included": {
+        ".config": false,
+        ".config/x": false,
+        ".env": false,
+        "a": true,
+        "a/.env": true,
+        "env": true
+      }
+    },
+    {
+      "why": "a ^ outside a class is not a character: Docker's regular expression takes it as the start",
+      "dockerignore": "^x*\n^y\n",
+      "files": ["^xa","xa","^y","y"],
+      "included": {
+        "^xa": true,
+        "^y": false,
+        "xa": false,
+        "y": true
+      }
+    },
+    {
+      "why": "names that are not ASCII: ? is one character, not one byte",
+      "dockerignore": "caf?.txt\nnaïve*\n",
+      "files": ["café.txt","cafe.txt","naïve-notes","naive-notes"],
+      "included": {
+        "cafe.txt": false,
+        "café.txt": false,
+        "naive-notes": true,
+        "naïve-notes": false
+      }
+    },
+    {
+      "why": "Windows line endings, a byte order mark first, and one at the start of a later pattern",
+      "dockerignore": "\ufeff*.log\r\n*.tmp\r\n\ufeff*.txt\n",
+      "files": ["a.log","a.tmp","a.txt","a.bin"],
+      "included": {
+        "a.bin": true,
+        "a.log": false,
+        "a.tmp": false,
+        "a.txt": false
+      }
+    },
+    {
+      "why": "a pattern that names a file matches it exactly, and every path below one that names a folder",
+      "dockerignore": "secrets/key.pem\nconfig\n",
+      "files": ["secrets/key.pem","secrets/other.pem","config/a","configs","x/config"],
+      "included": {
+        "config": false,
+        "config/a": false,
+        "configs": true,
+        "secrets": true,
+        "secrets/key.pem": false,
+        "secrets/other.pem": true,
+        "x": true,
+        "x/config": true
+      }
+    },
+    {
+      "why": "everything left out but what exceptions bring back, then some of that left out again",
+      "dockerignore": "*\n!src\n!Makefile\nsrc/*.o\n",
+      "files": ["Makefile","README","src/a.c","src/a.o","src/sub/b.o","lib/a.c"],
+      "included": {
+        "Makefile": true,
+        "README": false,
+        "lib": false,
+        "lib/a.c": false,
+        "src": true,
+        "src/a.c": true,
+        "src/a.o": false,
+        "src/sub": true,
+        "src/sub/b.o": true
+      }
+    },
+    {
+      "why": "a pattern that matched a folder still holds for what is in it, after an exception and the pattern again",
+      "dockerignore": "a\n!a/b\na\n",
+      "files": ["a/b/f0","a/c/f0","z"],
+      "included": {
+        "a": true,
+        "a/b": true,
+        "a/b/f0": true,
+        "a/c": false,
+        "a/c/f0": false,
+        "z": true
+      }
+    },
+    {
+      "why": "what a folder matched is carried to its entries, and patterns it skipped are matched by the entry alone",
+      "dockerignore": "?\nb/**\nc\n!**/*/ab\n!?/**\n**/a*\n",
+      "files": ["a/f0","a/a/f0","a/a/a/f0"],
+      "included": {
+        "a": true,
+        "a/a": false,
+        "a/a/a": false,
+        "a/a/a/f0": false,
+        "a/a/f0": false,
+        "a/f0": true
+      }
+    },
+    {
+      "why": "with exceptions that have wildcards every folder is walked, and each entry matched with its folder's matches",
+      "dockerignore": "a*/f0\nc\nab/ab/c\n!*b\n!**/a\n!*/a\n",
+      "files": ["a/f0","a/a/f0","a/a/a/f0"],
+      "included": {
+        "a": true,
+        "a/a": true,
+        "a/a/a": true,
+        "a/a/a/f0": true,
+        "a/a/f0": true,
+        "a/f0": false
+      }
+    },
+    {
+      "why": "an unclosed class is refused",
+      "dockerignore": "ok.txt\n[abc\n",
+      "files": ["ok.txt"],
+      "refused": true
+    },
+    {
+      "why": "! alone is refused",
+      "dockerignore": "a\n!\n",
+      "files": ["a"],
+      "refused": true
+    },
+    {
+      "why": "!/ is ! alone, and refused",
+      "dockerignore": "a\n!/\n",
+      "files": ["a"],
+      "refused": true
+    },
+    {
+      "why": "a pattern that ends in a backslash is refused",
+      "dockerignore": "a\\\n",
+      "files": ["a"],
+      "refused": true
+    },
+    {
+      "why": "an empty class is refused",
+      "dockerignore": "[]a\n",
+      "files": ["a"],
+      "refused": true
+    },
+    {
+      "why": "a range out of order is refused",
+      "dockerignore": "[z-a]\n",
+      "files": ["a"],
+      "refused": true
+    },
+    {
+      "why": "no patterns: everything is sent",
+      "dockerignore": "# only a comment\n",
+      "files": ["a","b/c","d/"],
+      "included": {
+        "a": true,
+        "b": true,
+        "b/c": true,
+        "d": true
+      }
+    },
+    {
+      "why": "an empty folder is sent unless it is left out",
+      "dockerignore": "gone\n",
+      "files": ["empty/","gone/","full/x"],
+      "included": {
+        "empty": true,
+        "full": true,
+        "full/x": true,
+        "gone": false
+      }
+    }
+  ]
+}

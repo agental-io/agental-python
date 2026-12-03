@@ -15,9 +15,12 @@ hash") defines it: over the sources in order, the SHA-256 of NUL-ended records:
 
 perm is the mode's lowest 12 bits in octal with no leading zeros. None is answered for sources that
 cannot be hashed the way the guest hashes them: a wildcard other than * and ?, a backslash, a wildcard
-in a part that starts with a dot, a link to an absolute path or out of the folder, or a match that is,
-or holds, something neither a file, a folder nor a link. The sources are as the API's parser gives them
-(normalised, their variables expanded), and the folder is hashed as it is packed.
+in a part that starts with a dot, or a link to an absolute path or out of the folder. The sources are
+as the parser gives them (normalised, their variables expanded).
+
+The hash is of the folder as it is packed (_image_context.list_context), and only of that: as the guest
+has it once it has unpacked the context, without .dockerignore's matches and .git. A file left out of
+the context changes no hash; a file's bytes are read from the folder as the tar reads them.
 """
 
 from __future__ import annotations
@@ -25,112 +28,86 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import stat
 from collections.abc import Sequence
-from typing import Literal
 
-# Links followed in a row before a path is taken for a loop, as Linux's ELOOP.
-_MAX_LINKS = 40
-
-_MISSING: Literal["missing"] = "missing"
+from ._image_context import ContextIndex, PackedContext
 
 
-def copy_hash(context: str | os.PathLike[str], sources: Sequence[str]) -> str | None:
-    """The copy hash of a COPY's or ADD's sources, as the parser gives them, in the folder context; None when they cannot be hashed."""
-    root = os.fsencode(os.path.abspath(context))
+def copy_hash(context: PackedContext, sources: Sequence[str]) -> str | None:
+    """The copy hash of a COPY's or ADD's sources, as the parser gives them, in the packed context; None when they cannot be hashed."""
+    index = ContextIndex(context)
     digest = hashlib.sha256()
     for source in sources:
-        matches = _expand(root, os.fsencode(source))
+        matches = _expand(index, source)
         if matches is None:
             return None
-        digest.update(_record(b"P", os.fsencode(source)))
-        for match in sorted(matches):
-            real = _resolve(root, match)
-            if not isinstance(real, bytes):
+        digest.update(_record(b"P", source.encode()))
+        for match in sorted(matches, key=str.encode):
+            real = index.resolve(match)
+            if real is None or real == "missing":
                 return None
-            info = os.stat(real)
-            if stat.S_ISDIR(info.st_mode):
-                digest.update(_record(b"D", match, _perm(info.st_mode)))
-                if not _hash_entries(digest, real):
-                    return None
-            elif stat.S_ISREG(info.st_mode):
-                digest.update(_record(b"F", match, _perm(info.st_mode), _file_sha256(real)))
+            entry = index.entries[real]
+            if entry.type == "folder":
+                digest.update(_record(b"D", match.encode(), _perm(entry.mode)))
+                prefix = f"{real}/" if real else ""
+                below = [(each, each.path[len(prefix) :]) for each in context.entries if each.path.startswith(prefix)]
+                for one, rel in sorted(below, key=lambda pair: pair[1].encode()):
+                    if one.type == "file":
+                        digest.update(_record(b"f", rel.encode(), _perm(one.mode), _file_sha256(context, one.path)))
+                    elif one.type == "folder":
+                        digest.update(_record(b"d", rel.encode(), _perm(one.mode)))
+                    else:
+                        digest.update(_record(b"l", rel.encode(), (one.target or "").encode()))
             else:
-                return None
+                digest.update(_record(b"F", match.encode(), _perm(entry.mode), _file_sha256(context, real)))
     return digest.hexdigest()
 
 
-def _hash_entries(digest: hashlib._Hash, real: bytes) -> bool:
-    """The entries below the folder at real, links not followed, by their relative path's bytes; False where one is neither a file, a folder nor a link."""
-    paths: list[bytes] = []
-
-    def walk(relative: bytes) -> None:
-        for name in os.listdir(os.path.join(real, relative) if relative else real):
-            one = relative + b"/" + name if relative else name
-            paths.append(one)
-            if stat.S_ISDIR(os.lstat(os.path.join(real, one)).st_mode):
-                walk(one)
-
-    walk(b"")
-    for one in sorted(paths):
-        full = os.path.join(real, one)
-        mode = os.lstat(full).st_mode
-        if stat.S_ISREG(mode):
-            digest.update(_record(b"f", one, _perm(mode), _file_sha256(full)))
-        elif stat.S_ISDIR(mode):
-            digest.update(_record(b"d", one, _perm(mode)))
-        elif stat.S_ISLNK(mode):
-            digest.update(_record(b"l", one, os.readlink(full)))
-        else:
-            return False
-    return True
-
-
-def _expand(root: bytes, source: bytes) -> list[bytes] | None:
-    """The paths a source matches, as /bin/sh expands an unquoted word, that exist with links followed; None when it cannot be hashed."""
-    if b"[" in source or b"\\" in source:
+def _expand(index: ContextIndex, source: str) -> list[str] | None:
+    """The paths a source matches in the packed folder, as /bin/sh expands an unquoted word; None when it cannot be hashed."""
+    if "[" in source or "\\" in source:
         return None
-    if b"*" not in source and b"?" not in source:
-        real = _resolve(root, source)
-        return None if real is None else [] if real == _MISSING else [source]
-    parts = source.split(b"/")
-    if any(part == b"" or (part.startswith(b".") and _wild(part)) for part in parts):
+    if not _wild(source):
+        real = index.resolve(source)
+        return None if real is None else [] if real == "missing" else [source]
+    parts = source.split("/")
+    if any(part == "" or (part.startswith(".") and _wild(part)) for part in parts):
         return None
-    found = [b""]
-    for index, part in enumerate(parts):
-        following: list[bytes] = []
+    found = [""]
+    for at, part in enumerate(parts):
+        following: list[str] = []
         for prefix in found:
             if not _wild(part):
-                following.append(prefix + b"/" + part if prefix else part)
+                following.append(f"{prefix}/{part}" if prefix else part)
                 continue
-            folder = root if not prefix else _resolve(root, prefix)
+            folder = "" if prefix == "" else index.resolve(prefix)
             if folder is None:
                 return None
-            if folder == _MISSING or not os.path.isdir(folder):
+            if folder == "missing" or index.entries[folder].type != "folder":
                 continue
-            pattern = _part_pattern(part)
-            for name in os.listdir(folder):
-                if not name.startswith(b".") and pattern.fullmatch(name):
-                    following.append(prefix + b"/" + name if prefix else name)
+            pattern = _part_pattern(part.encode())
+            for name in index.names.get(folder, []):
+                if not name.startswith(".") and pattern.fullmatch(name.encode()):
+                    following.append(f"{prefix}/{name}" if prefix else name)
         found = following
-        if index < len(parts) - 1 and not found:
+        if at < len(parts) - 1 and not found:
             break
-    existing: list[bytes] = []
+    existing: list[str] = []
     for match in found:
-        real = _resolve(root, match)
+        real = index.resolve(match)
         if real is None:
             return None
-        if real != _MISSING:
+        if real != "missing":
             existing.append(match)
     if existing:
         return existing
     # As /bin/sh leaves a word that matches nothing as it is, and COPY then takes it if a file is named so.
-    literal = _resolve(root, source)
-    return None if literal is None else [] if literal == _MISSING else [source]
+    named = index.resolve(source)
+    return None if named is None else [] if named == "missing" else [source]
 
 
-def _wild(part: bytes) -> bool:
-    return b"*" in part or b"?" in part
+def _wild(part: str) -> bool:
+    return "*" in part or "?" in part
 
 
 def _part_pattern(part: bytes) -> re.Pattern[bytes]:
@@ -142,39 +119,10 @@ def _part_pattern(part: bytes) -> re.Pattern[bytes]:
     return re.compile(pattern)
 
 
-def _resolve(root: bytes, relative: bytes) -> bytes | Literal["missing"] | None:
-    """Where a path in the folder leads, links followed as the guest would: the real path, "missing", or None for a link to an absolute path, out of the folder, or round too many times."""
-    parts = [part for part in relative.split(b"/") if part not in (b"", b".")]
-    current = root
-    links = 0
-    while parts:
-        part = parts.pop(0)
-        if part == b"..":
-            if current == root:
-                return None
-            current = os.path.dirname(current)
-            continue
-        following = os.path.join(current, part)
-        try:
-            mode = os.lstat(following).st_mode
-        except (FileNotFoundError, NotADirectoryError):
-            return _MISSING
-        if stat.S_ISLNK(mode):
-            links += 1
-            target = os.readlink(following)
-            if links > _MAX_LINKS or target.startswith(b"/"):
-                return None
-            parts = [one for one in target.split(b"/") if one not in (b"", b".")] + parts
-            continue
-        if parts and not stat.S_ISDIR(mode):
-            return _MISSING
-        current = following
-    return current
-
-
-def _file_sha256(path: bytes) -> bytes:
+def _file_sha256(context: PackedContext, relative: str) -> bytes:
+    """A packed file's bytes' SHA-256, read from the folder now, as the tar reads them."""
     digest = hashlib.sha256()
-    with open(path, "rb") as file:
+    with open(os.path.join(context.folder, relative), "rb") as file:
         for chunk in iter(lambda: file.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest().encode()

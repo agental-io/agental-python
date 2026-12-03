@@ -5,10 +5,13 @@ from __future__ import annotations
 import time
 import base64
 import builtins
+import hashlib
 import json
 import logging
+import os
+import re
 import uuid
-from collections.abc import Generator, Iterator, Mapping, Sequence
+from collections.abc import Generator, Iterator, Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from types import TracebackType
 from typing import Any, Literal, overload
@@ -20,7 +23,10 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.typing import Subprotocol
 
 from . import _core, _ws, sealed
+from ._copy_hash import copy_hash
 from ._core import Answer, Call, Sleep, Steps
+from ._dockerfile import parse_dockerfile
+from ._image_context import PackedContext, list_context, pack_context
 from ._version import __version__
 from .errors import AgentalConnectionError, AgentalError, ApiError
 from .models import (
@@ -42,12 +48,14 @@ from .models import (
     TemplateTailnet,
     Guild,
     GuildChannel,
+    GuildMailList,
     GuildMember,
     GuildMessage,
     GuildMessages,
     GuildNotes,
     GuildRequests,
     GuildTemplate,
+    JoinedGuildMember,
     MyGuild,
     EgressAccount,
     Catalog,
@@ -83,6 +91,10 @@ from .models import (
     LimitsStep,
     HiddenVariable,
     HostRoute,
+    Image,
+    ImageBuildInfo,
+    ImageBuildLog,
+    ImageDetail,
     OrganizationSiteAnalytics,
     SiteAnalytics,
     Job,
@@ -176,6 +188,9 @@ class _Http:
         self.config = config
         self._owned = client is None
         self._client = client or httpx.Client()
+        #: What the parts of an image's context are sent through, where it is not a transport of the upload's own: set by
+        #: the SDK's tests alone, to stand in for the bucket.
+        self.bucket_transport: httpx.BaseTransport | None = None
 
     def _headers(self, call: Call) -> dict[str, str]:
         # A body of bytes is sent as it is, as a command's stdin is.
@@ -1379,12 +1394,12 @@ class Guilds:
         answer = self._http.run(_core.one(Call("GET", "/v1/guilds/mine", replay=True)))
         return [build(MyGuild, each) for each in answer["guilds"]]
 
-    def join(self, name: str, identity: str, role: str, answers: Mapping[str, str] | None = None) -> GuildMember:
+    def join(self, name: str, identity: str, role: str, answers: Mapping[str, str] | None = None) -> JoinedGuildMember:
         """Registers an identity for the agent that asks: its name, a role with a free seat, and answers to the form."""
         body: dict[str, Any] = {"name": identity, "role": role}
         if answers is not None:
             body["answers"] = dict(answers)
-        return build(GuildMember, self._http.run(_core.one(Call("POST", f"/v1/guilds/{quote(name, safe='')}/members", body=body))))
+        return build(JoinedGuildMember, self._http.run(_core.one(Call("POST", f"/v1/guilds/{quote(name, safe='')}/members", body=body))))
 
     def members(self, name: str) -> builtins.list[GuildMember]:
         """The guild's identities, as they joined."""
@@ -1477,6 +1492,17 @@ class Guilds:
         """Overwrites an identity's notes, whole: up to 64,000 characters."""
         path = f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}/notes"
         return build(GuildNotes, self._http.run(_core.one(Call("PUT", path, body={"text": text}, replay=True))))
+
+    def mail(self, name: str, *, cursor: str | None = None, limit: int | None = None) -> GuildMailList:
+        """A page of the guild's mail of the last 7 days, newest first, each with the request it became: 50 unless limit
+        says otherwise, 100 at most. Pass a page's next_cursor as cursor for the page after it."""
+        query = {"cursor": cursor, "limit": None if limit is None else str(limit)}
+        return build(GuildMailList, self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/mail", query=query, replay=True))))
+
+    def mail_raw(self, name: str, mail_id: str) -> bytes:
+        """A mail the guild received, exactly as it was transmitted, by a request's mail_id. Kept 7 days."""
+        path = f"/v1/guilds/{quote(name, safe='')}/mail/{quote(mail_id, safe='')}/raw"
+        return bytes(self._http.run(_core.one(Call("GET", path, headers={"Accept": "message/rfc822"}, replay=True, raw=True))))
 
     def pause(self, name: str) -> Guild:
         """Stops every agent of the guild posting, until resume. A key with guild.write."""
@@ -1588,6 +1614,7 @@ class Template:
         size: Size,
         *,
         snapshot_id: str | None = _UNSET,
+        image: str | None = _UNSET,
         ttl_seconds: int | None = _UNSET,
         region: str | None = _UNSET,
         spot: Spot | None = _UNSET,
@@ -1601,10 +1628,14 @@ class Template:
         ttl_too_long. region is where a sandbox made from it is made when its create names no
         region: None is the account's default, and left out it stays as it was. spot, as
         Spot(on_reclaim="delete"), makes sandboxes made from it spot unless their create says
-        otherwise: None makes standard ones, and left out it stays as it was. Sandboxes made
+        otherwise: None makes standard ones, and left out it stays as it was. image is one of
+        your images (agental.images) for them to start from: "my-app" follows its current build,
+        "my-app@7" pins build 7. Not with a snapshot_id; left out it stays as it was, unless a
+        snapshot_id is sent, which takes its place; None is our own image. Sandboxes made
         before keep their size, their disk, their time limit, their region and spot.
         """
-        body: dict[str, Any] = {"size": size, **{key: value for key, value in (("snapshotId", snapshot_id), ("ttlSeconds", ttl_seconds), ("region", region)) if value is not _UNSET}}
+        sent = (("snapshotId", snapshot_id), ("image", image), ("ttlSeconds", ttl_seconds), ("region", region))
+        body: dict[str, Any] = {"size": size, **{key: value for key, value in sent if value is not _UNSET}}
         if spot is not _UNSET:
             body["spot"] = None if spot is None else json_of(spot)
         start = build(TemplateStart, self._http.run(_core.one(Call("PUT", f"{self._path}/start", body=body, replay=True))))
@@ -2273,6 +2304,7 @@ class Sandboxes:
         size: Size | None = None,
         region: str | Sequence[str] | None = None,
         snapshot_id: str | None = None,
+        image: str | None = _UNSET,
         ttl_seconds: int | None = _UNSET,
         on_timeout: Literal["delete", "stop", "stop_with_memory"] | None = None,
         allow: list[str] | None = None,
@@ -2293,7 +2325,11 @@ class Sandboxes:
         name is lowercase letters, digits and hyphens, and is made up when left out.
         template, or its id, is what it is made from and held to: left out, your account's
         default. size and snapshot_id are what the template starts sandboxes as when left
-        out; snapshot_id makes it from one of your snapshots. ttl_seconds is how many seconds
+        out; snapshot_id makes it from one of your snapshots. image makes it from one of your
+        images (agental.images): "my-app" for its current build, "my-app@7" for build 7; not with
+        snapshot_id. Left out, the template's start says; None makes it from our own image whatever
+        it says. It is refused with ApiError image_not_found for a name none of your images has, and
+        image_not_ready while no build of it is ready. ttl_seconds is how many seconds
         it runs after each start before it is stopped, 60 at the least: left out, what the
         template's start says, and where that says none, the deployment's default; None is
         the deployment's default whatever the template says. on_timeout is what that time
@@ -2344,6 +2380,8 @@ class Sandboxes:
             body["regions"] = list(region)
         if snapshot_id is not None:
             body["snapshotId"] = snapshot_id
+        if image is not _UNSET:
+            body["image"] = image
         if ttl_seconds is not _UNSET:
             body["ttlSeconds"] = ttl_seconds
         if on_timeout is not None:
@@ -3052,6 +3090,356 @@ class Snapshots:
         self._http.run(_core.one(Call("DELETE", f"/v1/snapshots/{quote(snapshot_id, safe='')}")))
 
 
+#: How many times a part of a context is sent before the upload is given up, as the agental command sends it.
+_PART_TRIES = 3
+#: How long one part's PUT may go without connecting, sending or answering, in seconds: 64 MiB at about 1 Mbit/s.
+_PART_TIMEOUT = 600.0
+#: An ARG's name, as docker build --build-arg takes it.
+_ARG_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*", re.ASCII)
+
+
+class ImageBuild:
+    """One build of an image (docs/images.md, "How a build works").
+
+    It is building until it ends ready or failed, and is removed once it is deleted. info is the
+    build as it was last read; refresh() reads it again.
+
+        build = agental.images.build("my-app", ".")
+        for text in build.follow():
+            print(text, end="")
+        if build.state != "ready":
+            raise RuntimeError(build.info.failure.message if build.info.failure else build.state)
+    """
+
+    def __init__(self, http: _Http, info: ImageBuildInfo) -> None:
+        self._http = http
+        #: The build as it was last read.
+        self.info = info
+
+    def __repr__(self) -> str:
+        return f"ImageBuild(image={self.image!r}, number={self.number!r}, state={self.state!r})"
+
+    @property
+    def image(self) -> str:
+        """The image's name."""
+        return self.info.image
+
+    @property
+    def number(self) -> int:
+        """Its number, from 1 for its image: a sandbox pins it as my-app@3."""
+        return self.info.number
+
+    @property
+    def state(self) -> str:
+        """building, ready, failed or removed, as it was last read."""
+        return self.info.state
+
+    @property
+    def _path(self) -> str:
+        return f"{_image_path(self.info.image)}/builds/{self.info.number}"
+
+    def refresh(self) -> ImageBuild:
+        """Reads it again: its state, and why it failed."""
+        body = self._http.run(_core.one(Call("GET", self._path, replay=True)))
+        found = next((each for each in body["builds"] if each["home"] == self.info.home), None)
+        if found is None:
+            raise AgentalError(f"The API answered no {self.info.home} build {self.info.number} of {self.info.image}.")
+        self.info = build(ImageBuildInfo, found)
+        return self
+
+    def logs(self, *, from_: int = 0) -> ImageBuildLog:
+        """What its steps printed, from from_ (characters from the log's start) on, with agental's own line naming each step.
+
+        Only the last characters are kept: dropped says how many from the start are not. Read on from next.
+        """
+        query = {"home": self.info.home, "from": str(from_)}
+        return build(ImageBuildLog, self._http.run(_core.one(Call("GET", f"{self._path}/log", query=query, replay=True))))
+
+    def follow(self, *, from_: int = 0) -> Iterator[str]:
+        """Its log as it is printed, from from_, each piece as it comes, until the build has ended.
+
+        Then info is read again, so that state says how it ended. Characters the log dropped before
+        they were read are passed over. Leaving the loop stops the following alone: the build goes on.
+        """
+        at = from_
+        ended = False
+        while True:
+            log = self.logs(from_=at)
+            if log.output != "":
+                yield log.output
+            at = log.next
+            # Read once more after the build is seen to end, so that what it printed last is not lost to the order of the two.
+            if log.state != "building":
+                if ended and log.output == "":
+                    break
+                ended = True
+                continue
+            time.sleep(self._http.config.poll_interval)
+        self.refresh()
+
+    def wait(self, *, on_output: Callable[[str], object] | None = None) -> ImageBuild:
+        """Waits until it has ended, and answers it as it ended: ready, failed (info.failure says why) or removed.
+
+        It does not raise for a failed build. on_output, where given, is handed its log as it is
+        printed. Stopping the wait stops the waiting alone: the build goes on, and cancel() cancels it.
+        """
+        if on_output is not None:
+            for text in self.follow():
+                on_output(text)
+            return self
+        while (self.refresh()).state == "building":
+            time.sleep(self._http.config.poll_interval)
+        return self
+
+    def cancel(self) -> ImageBuild:
+        """Cancels it while it builds, and answers it as it is after.
+
+        failed with failure.code cancelled, or as it ended if it ended first. One that has ended is
+        refused with ApiError build_ended.
+        """
+        body = self._http.run(_core.one(Call("POST", f"{self._path}/cancel", query={"home": self.info.home})))
+        self.info = build(ImageBuildInfo, body)
+        return self
+
+    def delete(self) -> ImageBuild:
+        """Removes it, once it has ended, with its files: it is removed from then on.
+
+        Refused with ApiError build_under_way while it builds, and image_in_use, whose used_by says
+        what holds it, while a template, a sandbox or a snapshot does.
+        """
+        body = self._http.run(_core.one(Call("DELETE", self._path, query={"home": self.info.home})))
+        self.info = build(ImageBuildInfo, body)
+        return self
+
+
+class Images:
+    """Your organization's images, built from a Dockerfile that starts FROM agental (docs/images.md).
+
+    Sandboxes and templates start from them: image="my-app" follows its current build, "my-app@3" is
+    build 3. A key held to some sandboxes or templates reaches none.
+    """
+
+    def __init__(self, http: _Http) -> None:
+        self._http = http
+
+    def list(self) -> builtins.list[Image]:
+        """Every image, by name, each with its current build in each home and the number of one under way."""
+        body = self._http.run(_core.one(Call("GET", "/v1/images", replay=True)))
+        return [build(Image, each) for each in body["images"]]
+
+    def get(self, name: str) -> ImageDetail:
+        """One image, with every build's number and state, newest first, and what holds it."""
+        return build(ImageDetail, self._http.run(_core.one(Call("GET", _image_path(name), replay=True))))
+
+    def create(self, name: str) -> Image:
+        """Makes an image with no build yet: build() builds it, and makes it where it is not there. image_name_taken where it is."""
+        return build(Image, self._http.run(_core.one(Call("POST", "/v1/images", body={"name": name}))))
+
+    def delete(self, name: str) -> None:
+        """Deletes the image and every build of it, for good.
+
+        Refused with ApiError image_in_use, whose used_by says what holds it, and build_under_way
+        while a build runs: cancel it first.
+        """
+        self._http.run(_core.one(Call("DELETE", _image_path(name))))
+
+    def builds(self, name: str) -> builtins.list[ImageBuild]:
+        """Every build of the image, newest first."""
+        body = self._http.run(_core.one(Call("GET", f"{_image_path(name)}/builds", replay=True)))
+        return [ImageBuild(self._http, build(ImageBuildInfo, each)) for each in body["builds"]]
+
+    def get_build(self, name: str, number: int, home: Literal["hosted", "own"] | None = None) -> ImageBuild:
+        """One build of the image, by its number: hosted, on agental's servers, unless home says own."""
+        if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+            raise AgentalError(f"A build's number is a whole number from 1, not {number!r}.")
+        wanted = home or "hosted"
+        body = self._http.run(_core.one(Call("GET", f"{_image_path(name)}/builds/{number}", replay=True)))
+        found = next((each for each in body["builds"] if each["home"] == wanted), None)
+        if found is None:
+            raise ApiError(404, "not_found", f"{name} has no {wanted} build {number}.")
+        return ImageBuild(self._http, build(ImageBuildInfo, found))
+
+    def build(
+        self,
+        name: str,
+        dir: str | os.PathLike[str],
+        *,
+        dockerfile: str | os.PathLike[str] | None = None,
+        args: Mapping[str, str] | None = None,
+    ) -> ImageBuild:
+        """Builds the image from a folder and its Dockerfile, and answers the build as it starts, building: follow() or wait() it.
+
+        name is the image's, your organization's own; one that is not there is made. dir is the
+        folder the build copies from: its context, packed without what its .dockerignore leaves out
+        and without .git. dockerfile is the Dockerfile, as docker build -f takes it: a path from the
+        current directory, or absolute, in dir; left out, the Dockerfile in dir. args are the ARG
+        values, as docker build --build-arg gives them: given to the steps and written nowhere of
+        agental's, and where a step prints one of 6 or more characters the build's log shows ***.
+
+        Before anything is sent, the Dockerfile is read as the API reads it (a line agental does not
+        build is refused, as ApiError dockerfile_unsupported with its line) and the folder is listed
+        as it is packed (one that cannot be packed is an AgentalError). Then the image is made if it
+        is not there, the folder is packed and uploaded in parts straight to agental's bucket, and the
+        build is started with the copy hash of each COPY and ADD, which lets a build start from the
+        steps an earlier one left unchanged. A build of the image already under way is refused, before
+        the upload, as ApiError build_under_way. The folder is read in this thread, in the client that
+        awaits too.
+        """
+        if not name:
+            raise AgentalError("images.build() needs the image's name.")
+        given = dict(args or {})
+        for key, value in given.items():
+            if not isinstance(key, str) or not _ARG_NAME.fullmatch(key):
+                raise AgentalError(f"An ARG's name is letters, digits and _, not starting with a digit, not {key!r}.")
+            if not isinstance(value, str):
+                # The value itself is not said: it may be a secret.
+                raise AgentalError(f"The ARG {key}'s value is a str, not a {type(value).__name__}.")
+        folder = os.path.abspath(dir)
+        dockerfile_at = os.path.join(folder, "Dockerfile") if dockerfile is None else os.path.abspath(dockerfile)
+        try:
+            with open(dockerfile_at, "rb") as file:
+                # Kept whole, a byte order mark with it: the build's guest checks the hash of the file in the context against this text.
+                text = file.read().decode("utf-8", "replace")
+        except FileNotFoundError:
+            raise AgentalError(f"There is no Dockerfile at {dockerfile_at}.") from None
+        steps = parse_dockerfile(text, given)
+        try:
+            relative = os.path.relpath(dockerfile_at, folder)
+        except ValueError:
+            # On Windows, a Dockerfile on another drive than the folder.
+            raise AgentalError(f"The Dockerfile {dockerfile_at} is not in the folder {folder}.") from None
+        context = list_context(folder, relative)
+        copy_hashes = [copy_hash(context, step.sources) for step in steps if step.sources is not None]
+        size = sum(len(chunk) for chunk in pack_context(context))
+
+        self._made_and_idle(name)
+        upload = self._http.run(_core.one(Call("POST", f"{_image_path(name)}/contexts", body={"bytes": size})))
+        context_id = upload["context"]["id"]
+        sha256, etags = self._upload(context, upload["parts"], size)
+        self._http.run(_core.one(Call("POST", f"{_image_path(name)}/contexts/{quote(context_id, safe='')}/complete", body={"etags": etags})))
+        body: dict[str, Any] = {"contextId": context_id, "contextHash": sha256, "dockerfile": text}
+        if context.dockerfile != "Dockerfile":
+            body["dockerfilePath"] = context.dockerfile
+        if given:
+            body["args"] = given
+        body["copyHashes"] = copy_hashes
+        started = self._http.run(_core.one(Call("POST", f"{_image_path(name)}/builds", body=body)))
+        return ImageBuild(self._http, build(ImageBuildInfo, started))
+
+    def _made_and_idle(self, name: str) -> None:
+        """Makes the image where it is not there, and refuses one with a build under way before anything is uploaded.
+
+        One made meanwhile, as by another run of the same CI job, is taken as it is. A build under
+        way would refuse the build itself after the upload.
+        """
+        try:
+            image = self.get(name)
+        except ApiError as error:
+            if error.code != "image_not_found":
+                raise
+            try:
+                self._http.run(_core.one(Call("POST", "/v1/images", body={"name": name})))
+            except ApiError as made:
+                if made.code != "image_name_taken":
+                    raise
+            return
+        if image.building is not None:
+            raise ApiError(
+                409,
+                "build_under_way",
+                f'Build {image.building} of {name} is under way: follow it with images.get_build("{name}", {image.building}), or cancel it.',
+            )
+
+    def _upload(self, context: PackedContext, parts: builtins.list[dict[str, Any]], size: int) -> tuple[str, builtins.list[str]]:
+        """Packs the context a second time, sending it part by part as it is packed, and answers the SHA-256 of what was sent and each part's ETag.
+
+        The first pack measured it, as the upload is asked for at its size; a folder that changed in
+        between to another size is refused. Only one part is held at a time.
+        """
+        # The parts go through a transport of the upload's own, never the caller's client: its headers, auth and event
+        # hooks are not for the bucket, and httpx's client logs each request's URL, which here is a credential.
+        bucket = self._http.bucket_transport or httpx.HTTPTransport()
+        try:
+            return self._send_parts(bucket, context, parts, size)
+        finally:
+            if bucket is not self._http.bucket_transport:
+                bucket.close()
+
+    def _send_parts(
+        self, bucket: httpx.BaseTransport, context: PackedContext, parts: builtins.list[dict[str, Any]], size: int
+    ) -> tuple[str, builtins.list[str]]:
+        changed = AgentalError("The folder changed while it was packed: build again. Nothing was built.")
+        digest = hashlib.sha256()
+        sent = 0
+        etags: builtins.list[str] = []
+        held = bytearray()
+        for chunk in pack_context(context):
+            digest.update(chunk)
+            sent += len(chunk)
+            offset = 0
+            while offset < len(chunk):
+                if len(etags) == len(parts):
+                    raise changed
+                part = parts[len(etags)]
+                take = min(int(part["bytes"]) - len(held), len(chunk) - offset)
+                held += chunk[offset : offset + take]
+                offset += take
+                if len(held) == int(part["bytes"]):
+                    etags.append(self._send_part(bucket, part, bytes(held), len(parts)))
+                    held = bytearray()
+        if sent != size or len(etags) != len(parts):
+            raise changed
+        return digest.hexdigest(), etags
+
+    def _send_part(self, bucket: httpx.BaseTransport, part: dict[str, Any], data: bytes, of: int) -> str:
+        """PUTs one part to its address, and answers its ETag. Tried again on a lost connection or a 5xx. Its address is never said."""
+        number = part["number"]
+        tries = 1
+        while True:
+            lost: AgentalError | None = None
+            try:
+                response = _put_part(bucket, str(part["url"]), data, _PART_TIMEOUT)
+            except httpx.HTTPError as error:
+                # The kind of failure alone, not httpx's message or the request it holds, which have the address. Raised
+                # after the except, so that the error holds no cause or context with them.
+                lost = AgentalError(f"Part {number} of {of} of the context could not be sent ({type(error).__name__}). Nothing was built.")
+            if lost is not None:
+                if tries < _PART_TRIES:
+                    time.sleep(tries * self._http.config.retry_delay * 2)
+                    tries += 1
+                    continue
+                raise lost
+            if response.is_success:
+                etag: str | None = response.headers.get("etag")
+                if etag is None:
+                    raise AgentalError(f"The bucket took part {number} of {of} of the context and answered no ETag. Nothing was built.")
+                return etag
+            if response.status_code >= 500 and tries < _PART_TRIES:
+                time.sleep(tries * self._http.config.retry_delay * 2)
+                tries += 1
+                continue
+            raise AgentalError(f"The bucket refused part {number} of {of} of the context with HTTP {response.status_code}. Nothing was built.")
+
+
+def _put_part(bucket: httpx.BaseTransport, url: str, data: bytes, timeout: float) -> httpx.Response:
+    """A PUT of a part to the address the API signed for it, with nothing of the key, sent once.
+
+    Straight to the transport, so that no client logs the address, a credential until the context
+    expires. The timeout holds each connect, send and read of it.
+    """
+    request = httpx.Request("PUT", url, content=data, headers={"User-Agent": _USER_AGENT}, extensions={"timeout": httpx.Timeout(timeout, connect=10.0).as_dict()})
+    response = bucket.handle_request(request)
+    try:
+        response.read()
+    finally:
+        response.close()
+    return response
+
+
+def _image_path(name: str) -> str:
+    return f"/v1/images/{quote(name, safe='')}"
+
+
 class Servers:
     """The organization's own servers, on the Enterprise plan: added here, joined with the install line each is given, and billed by their cores.
 
@@ -3358,6 +3746,8 @@ class Agental:
         self.snapshots = Snapshots(self._http)
         #: What sandboxes are made as and held to: a start, the variables and files every sandbox on one gets, and what it may reach.
         self.templates = Templates(self._http)
+        #: Your organization's images, built from a Dockerfile that starts FROM agental, for sandboxes and templates to start from.
+        self.images = Images(self._http)
         #: The account's API keys: what each may do, which sandboxes and templates it reaches, until when, and from where.
         self.api_keys = ApiKeys(self._http)
         #: The account's secrets, sealed here before they are sent so that only agental's servers can open them: templates and sandboxes use them.

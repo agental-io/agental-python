@@ -25,6 +25,7 @@ CHANGES = [
     (r"__aiter__", "__iter__"),
     (r"\baiter_lines\b", "iter_lines"),
     (r"\baread\b", "read"),
+    (r"\bhandle_async_request\b", "handle_request"),
     (r"\baclose\b", "close"),
     (r"\baconnect\b", "connect"),
     (r"__aenter__", "__enter__"),
