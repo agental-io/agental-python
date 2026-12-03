@@ -205,6 +205,12 @@ class GuildRole:
     name: str
     seats: int | None
     on_delete: Literal["keep", "release"]
+    #: How long a holder keeps a request to this role it took, in minutes; None for 30.
+    claim_minutes: int | None
+    #: How many messages a holder posts a minute; None for 6.
+    posts_per_minute: int | None
+    #: The roles a holder may post to; None for everyone.
+    posts_to: list[str] | None
 
 
 @dataclass
