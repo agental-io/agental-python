@@ -336,10 +336,11 @@ def stop(path: str, keep_memory: bool, timeout: float, config: Settings) -> Step
     info = answer.body
     if answer.status != 202:
         return info
-    # Its memory is still being written, and the stop goes on: read it until it has stopped.
+    # Its memory is still being written, and the stop goes on: read it until it has stopped, which keeping its memory is
+    # shown as paused (an API from before paused says stopped).
     operation_id = answer.headers.get("operation-id")
     deadline = time.monotonic() + timeout
-    while info["status"] != "stopped":
+    while info["status"] not in ("stopped", "paused"):
         if operation_id:
             operation = (yield from one(Call("GET", f"/v1/operations/{operation_id}", replay=True)))["operation"]
             if operation["status"] == "failed":

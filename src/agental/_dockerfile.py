@@ -17,7 +17,7 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import NoReturn
+from typing import NamedTuple, NoReturn
 
 from .errors import ApiError
 
@@ -55,6 +55,20 @@ _USER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]*)?"
 _ARCHIVE = re.compile(r"\.(tar|tar\.gz|tgz|tar\.bz2|tar\.xz|tar\.zst|zip)\Z", re.ASCII | re.IGNORECASE)
 
 Refuse = Callable[[str], NoReturn]
+
+#: The longest a word may grow as its variables are expanded, as the API holds it, in JavaScript's length (UTF-16 units).
+_EXPANDED_MOST = 65_536
+
+
+class _Word(NamedTuple):
+    """A word as expanded, and as the Dockerfile writes it.
+
+    A refusal quotes only the written one: the expanded one may hold an ARG's or an ENV's value, which
+    no message carries.
+    """
+
+    value: str
+    written: str
 
 
 @dataclass
@@ -138,9 +152,9 @@ def parse_dockerfile(dockerfile: str, args: Mapping[str, str] | None = None) -> 
 
         def word(given_text: str, refuse: Refuse = refuse) -> str:
             expanded = _expand_words(given_text, lookup, False, refuse)
-            return expanded[0] if expanded else ""
+            return expanded[0].value if expanded else ""
 
-        def words(given_text: str, refuse: Refuse = refuse) -> list[str]:
+        def words(given_text: str, refuse: Refuse = refuse) -> list[_Word]:
             return _expand_words(given_text, lookup, True, refuse)
 
         if instruction == "FROM":
@@ -265,7 +279,7 @@ def _no_constant(name: str) -> NoReturn:
     raise ValueError(name)
 
 
-def _copy_sources(rest: str, instruction: str, word: Callable[[str], str], words: Callable[[str], list[str]], refuse: Refuse) -> list[str]:
+def _copy_sources(rest: str, instruction: str, word: Callable[[str], str], words: Callable[[str], list[_Word]], refuse: Refuse) -> list[str]:
     """A COPY's or ADD's sources: paths in the context, normalised, never leaving it, as the build's guest takes them."""
     remaining = rest
     flag = re.match(f"--([A-Za-z-]+)(?:=({_NOT_SPACE}*))?{_SPACE}*", remaining)
@@ -284,89 +298,114 @@ def _copy_sources(rest: str, instruction: str, word: Callable[[str], str], words
         flag = re.match(f"--([A-Za-z-]+)(?:=({_NOT_SPACE}*))?{_SPACE}*", remaining)
 
     argv = _json_argv(remaining)
-    paths = words(remaining) if argv is None else [word(each) for each in argv]
+    paths = words(remaining) if argv is None else [_Word(word(each), each) for each in argv]
     if len(paths) < 2:
         refuse(f"{instruction} needs a source in the build's folder and a destination")
+    # A refusal names a source as written, never as expanded, which may hold an ARG's or an ENV's value.
     sources: list[str] = []
-    for source in paths[:-1]:
+    for source, written in paths[:-1]:
         if re.match(r"[a-z][a-z0-9+.-]*://", source, re.ASCII | re.IGNORECASE) or source.startswith("git@"):
             refuse(f"{instruction} of a URL is not supported; download it with RUN curl or RUN git clone")
         if source.startswith("/"):
-            refuse(f"{instruction} {source}: a source is a path in the build's folder, not an absolute path")
+            refuse(f"{instruction} {written}: a source is a path in the build's folder, not an absolute path")
         normalised = normalize_posix(source)
         if normalised == ".." or normalised.startswith("../"):
-            refuse(f"{instruction} {source}: a source cannot leave the build's folder")
+            refuse(f"{instruction} {written}: a source cannot leave the build's folder")
         if instruction == "ADD" and _ARCHIVE.search(normalised):
             refuse(
-                f"ADD of an archive ({source}) is not supported, since Docker would unpack it and agental does not; COPY it and unpack it with RUN tar or RUN unzip"
+                f"ADD of an archive ({written}) is not supported, since Docker would unpack it and agental does not; COPY it and unpack it with RUN tar or RUN unzip"
             )
         sources.append(normalised)
 
-    destination = paths[-1]
+    destination = paths[-1].value
     into_directory = destination.endswith("/") or re.search(r"(^|/)\.\.?\Z", destination) is not None
     if len(sources) > 1 and not into_directory:
         refuse(f"{instruction} of more than one source needs a destination directory ending in /")
     return sources
 
 
-def _env_of(rest: str, word: Callable[[str], str], words: Callable[[str], list[str]], refuse: Refuse) -> list[tuple[str, str]]:
+def _env_of(rest: str, word: Callable[[str], str], words: Callable[[str], list[_Word]], refuse: Refuse) -> list[tuple[str, str]]:
     first_word = re.match(f"{_NOT_SPACE}*", rest)
     assert first_word is not None
-    variables: list[tuple[str, str]] = []
+    # Each variable with its name as written, which a refusal names (_name_as_written).
+    variables: list[tuple[str, str, str]] = []
     if "=" not in first_word.group(0):
         value = _trim(rest[first_word.end() :])
         if first_word.group(0) == "" or value == "":
             refuse("ENV needs name=value, or a name and a value")
-        variables = [(first_word.group(0), word(value))]
+        variables = [(first_word.group(0), word(value), first_word.group(0))]
     else:
         for pair in words(rest):
-            equals = pair.find("=")
+            equals = pair.value.find("=")
             if equals < 0:
-                refuse(f"ENV {pair} has no value; write {pair}=value")
-            variables.append((pair[:equals], pair[equals + 1 :]))
-    for name, _ in variables:
+                refuse(f"ENV {pair.written} has no value; write {pair.written}=value")
+            variables.append((pair.value[:equals], pair.value[equals + 1 :], _name_as_written(pair)))
+    for name, _, written in variables:
         if not _NAME.fullmatch(name):
-            refuse(f"ENV {name} is not a name a variable can have: letters, digits and _, not starting with a digit")
-    return variables
+            refuse(f"ENV {written} is not a name a variable can have: letters, digits and _, not starting with a digit")
+    return [(name, value) for name, value, _ in variables]
 
 
-def _args_of(declarations: list[str], given: Mapping[str, str], refuse: Refuse) -> list[tuple[str, str | None]]:
+def _args_of(declarations: list[_Word], given: Mapping[str, str], refuse: Refuse) -> list[tuple[str, str | None]]:
     if not declarations:
         refuse("ARG needs a name")
     found: list[tuple[str, str | None]] = []
     for declaration in declarations:
-        equals = declaration.find("=")
-        name = declaration if equals < 0 else declaration[:equals]
+        equals = declaration.value.find("=")
+        name = declaration.value if equals < 0 else declaration.value[:equals]
         if not _NAME.fullmatch(name):
-            refuse(f"ARG {name} is not a name a variable can have: letters, digits and _, not starting with a digit")
-        fallback = None if equals < 0 else declaration[equals + 1 :]
+            refuse(f"ARG {_name_as_written(declaration)} is not a name a variable can have: letters, digits and _, not starting with a digit")
+        fallback = None if equals < 0 else declaration.value[equals + 1 :]
         found.append((name, given[name] if name in given else fallback))
     return found
 
 
-def _check_ports(given: list[str], refuse: Refuse) -> None:
+def _name_as_written(pair: _Word) -> str:
+    """A name=value word's name as the Dockerfile writes it, for a refusal.
+
+    Up to its first = as written, or the whole word when its = came from a variable. Never the expanded
+    name, nor the value: either may be an ENV's or an ARG's.
+    """
+    equals = pair.written.find("=")
+    return pair.written if equals < 0 else pair.written[:equals]
+
+
+def _check_ports(given: list[_Word], refuse: Refuse) -> None:
     if not given:
         refuse("EXPOSE needs a port")
-    for written in given:
-        port = re.fullmatch(r"([0-9]+)(?:/(tcp|udp))?", written, re.ASCII | re.IGNORECASE)
+    for value, written in given:
+        port = re.fullmatch(r"([0-9]+)(?:/(tcp|udp))?", value, re.ASCII | re.IGNORECASE)
         if port is None:
             refuse(f"EXPOSE {written} is not supported; list each port as a number, with /tcp or /udp")
         if not 1 <= int(port.group(1)) <= 65535:
             refuse(f"EXPOSE {written}: a port is from 1 to 65535")
 
 
-def _expand_words(given: str, lookup: Callable[[str], str | None], split: bool, refuse: Refuse) -> list[str]:
+def _expand_words(given: str, lookup: Callable[[str], str | None], split: bool, refuse: Refuse) -> list[_Word]:
     """Docker's word processing for COPY, ADD, ENV, WORKDIR, USER and EXPOSE.
 
     '...' is taken as it is; "..." and bare text have $VAR, ${VAR}, ${VAR:-default}, ${VAR-default},
     ${VAR:+alternative} and ${VAR+alternative} replaced, \\ escaping the next character. With split,
     unquoted whitespace separates words; without, the input is one word.
     """
-    found: list[str] = []
+    found: list[_Word] = []
     word = ""
     in_word = False
+    # Where the word being read starts in given, so that its written text can be kept beside its value.
+    start = 0
     at = 0
     name_at = re.compile(r"[A-Za-z_][A-Za-z0-9_]*", re.ASCII)
+
+    def capped(grown: str) -> str:
+        # A word is held to _EXPANDED_MOST as it grows, as the API holds it: a variable that doubles itself line after
+        # line would otherwise build strings of a gigabyte in the caller's process before anything is sent. Counted in
+        # UTF-16 units, as JavaScript's length counts, once it could be over. An ASCII word (isascii is O(1) in CPython)
+        # is counted by its length, so a long word grown by many variables is not encoded again at each one.
+        if len(grown) > _EXPANDED_MOST:
+            refuse(f"a word expands to more than {_EXPANDED_MOST} characters; no step of a build takes one so long")
+        if len(grown) > _EXPANDED_MOST // 2 and not grown.isascii() and len(grown.encode("utf-16-le", "surrogatepass")) // 2 > _EXPANDED_MOST:
+            refuse(f"a word expands to more than {_EXPANDED_MOST} characters; no step of a build takes one so long")
+        return grown
 
     def variable() -> str:
         nonlocal at
@@ -410,7 +449,7 @@ def _expand_words(given: str, lookup: Callable[[str], str | None], split: bool, 
                 text += given[at + 1]
                 at += 2
             elif given[at] == "$":
-                text += variable()
+                text = capped(text + variable())
             else:
                 text += given[at]
                 at += 1
@@ -423,11 +462,13 @@ def _expand_words(given: str, lookup: Callable[[str], str | None], split: bool, 
         char = given[at]
         if split and char in _SPACE_CHARS:
             if in_word:
-                found.append(word)
+                found.append(_Word(word, given[start:at]))
             word = ""
             in_word = False
             at += 1
             continue
+        if not in_word:
+            start = at
         in_word = True
         if char == "\\":
             word += given[at + 1] if at + 1 < len(given) else char
@@ -445,7 +486,7 @@ def _expand_words(given: str, lookup: Callable[[str], str | None], split: bool, 
                     word += given[at + 1]
                     at += 2
                 elif given[at] == "$":
-                    word += variable()
+                    word = capped(word + variable())
                 else:
                     word += given[at]
                     at += 1
@@ -453,12 +494,12 @@ def _expand_words(given: str, lookup: Callable[[str], str | None], split: bool, 
                 refuse('a " is not closed')
             at += 1
         elif char == "$":
-            word += variable()
+            word = capped(word + variable())
         else:
             word += char
             at += 1
     if in_word:
-        found.append(word)
+        found.append(_Word(word, given[start:at]))
     return found
 
 

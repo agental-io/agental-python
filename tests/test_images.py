@@ -146,6 +146,33 @@ def test_what_the_api_would_refuse_is_refused_as_dockerfile_unsupported_with_its
     assert (refused.value.status, refused.value.code, refused.value.line, refused.value.instruction) == (422, "dockerfile_unsupported", line, instruction)
 
 
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ("EXPOSE $SECRET", "line 3: EXPOSE $SECRET is not supported; list each port as a number, with /tcp or /udp"),
+        ("COPY $SECRET/../../x /y", "line 3: COPY $SECRET/../../x: a source cannot leave the build's folder"),
+        ('ENV "$SECRET"=x', 'line 3: ENV "$SECRET" is not a name a variable can have: letters, digits and _, not starting with a digit'),
+    ],
+)
+def test_a_refusal_names_a_word_as_the_dockerfile_writes_it_never_with_an_args_value_in_it(body: str, message: str) -> None:
+    with pytest.raises(ApiError) as refused:
+        parse_dockerfile(f"FROM agental\nARG SECRET\n{body}\n", {"SECRET": "s3cret-marker"})
+    assert refused.value.message == message
+
+
+def test_a_variable_that_doubles_itself_is_refused_once_a_word_passes_65536_characters_as_the_api_refuses_it() -> None:
+    with pytest.raises(ApiError) as refused:
+        parse_dockerfile("FROM agental\nENV A=xxxxxxxx\n" + "ENV A=$A$A\n" * 14)
+    # The word is A=$A$A: line 15's is "A=" and 65,536 characters.
+    assert (refused.value.line, refused.value.instruction, refused.value.message) == (
+        15,
+        "ENV",
+        "line 15: a word expands to more than 65536 characters; no step of a build takes one so long",
+    )
+    # A word of 65,536 characters is taken.
+    parse_dockerfile("FROM agental\nENV A=xxxxxxxx\n" + "ENV A=$A$A\n" * 12 + "COPY $A$A /y/\n")
+
+
 # --- The calls, against scripted answers ------------------------------------------------------------------------------
 
 BUCKET = "https://bucket.test/upload/imc_1?X-Amz-Signature=secret-signature"

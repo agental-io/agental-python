@@ -116,14 +116,30 @@ DOCKERFILES = [
     "FROM agental\nUSER $WHO\nVOLUME /x\n",
     "# escape=`\nFROM agental\n",
     "FROM agental\n" + "RUN true\n" * 1001,
+    # Refused naming the word as written, never with the value SECRET is given (#2374).
+    "FROM agental\nARG SECRET\nEXPOSE $SECRET\n",
+    "FROM agental\nARG SECRET\nCOPY /$SECRET /y\n",
+    "FROM agental\nARG SECRET\nCOPY $SECRET/../../x /y\n",
+    'FROM agental\nARG SECRET\nCOPY ["../${SECRET}", "/y"]\n',
+    "FROM agental\nARG SECRET\nADD $SECRET.tar.gz /y/\n",
+    "FROM agental\nARG SECRET\nENV A=b ${SECRET}\n",
+    'FROM agental\nARG SECRET\nENV "$SECRET"=x\n',
+    "FROM agental\nENV SECRET=s3cret-marker\nARG ${SECRET}=x\n",
+    # A variable that doubles itself, refused once a word passes 65,536 characters (#2394).
+    "FROM agental\nENV A=xxxxxxxx\n" + "ENV A=$A$A\n" * 14,
+    "FROM agental\nENV A=xxxxxxxx\n" + 'ENV A="${A}${A:-}"\n' * 13 + 'COPY "${B:-$A$A}" /y\n',
+    # Over the cap in JavaScript's length, which counts a character outside the BMP twice, and not in code points.
+    "FROM agental\nENV A=\U0001f600\U0001f600\U0001f600\U0001f600\n" + "ENV A=$A$A\n" * 14,
 ]
+
+ARGS = {"MODE": "prod", "WHERE": "here", "SECRET": "s3cret-marker"}
 
 
 def command_answers(tmp_path: Path, folder: Path) -> dict[str, Any]:
     script = tmp_path / "command.mts"
     script.write_text(COMMAND)
     asked = tmp_path / "asked.json"
-    asked.write_text(json.dumps({"folder": str(folder), "sources": SOURCES, "dockerfiles": DOCKERFILES, "args": {"MODE": "prod", "WHERE": "here"}}))
+    asked.write_text(json.dumps({"folder": str(folder), "sources": SOURCES, "dockerfiles": DOCKERFILES, "args": ARGS}))
     answered = tmp_path / "answered.json"
     subprocess.run([str(TSX), str(script), str(REPOSITORY), str(asked), str(answered), str(tmp_path / "command.tar")], check=True, cwd=REPOSITORY, timeout=120)
     found: dict[str, Any] = json.loads(answered.read_text())
@@ -165,7 +181,7 @@ def test_the_sdk_packs_a_folder_to_the_commands_bytes_hashes_its_sources_to_the_
     for dockerfile, expected in zip(DOCKERFILES, command["dockerfiles"]):
         found: dict[str, Any]
         try:
-            found = {"sources": [step.sources for step in parse_dockerfile(dockerfile, {"MODE": "prod", "WHERE": "here"}) if step.sources is not None]}
+            found = {"sources": [step.sources for step in parse_dockerfile(dockerfile, ARGS) if step.sources is not None]}
         except ApiError as error:
             assert error.code == "dockerfile_unsupported", dockerfile
             found = {"refused": {"line": error.line, "instruction": error.instruction, "message": error.message}}

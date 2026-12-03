@@ -17,7 +17,7 @@ from agental import Agental
 
 agental = Agental()
 
-sandbox = agental.sandboxes.create(size="small")  # tiny, small, medium or large
+sandbox = agental.sandboxes.create(size="small")  # tiny, small, medium, large or xlarge
 
 result = sandbox.exec("uname -a")
 print(result.exit_code, result.stdout)
@@ -576,7 +576,7 @@ The free plan makes tiny and small sandboxes, the $100 plan medium ones too, and
 
 ## How many you run, and how fast you start them
 
-Each plan runs so many units at once, its running count, and starts three times that for nothing in any 15 minutes, its free starts. A unit is a tiny sandbox's memory: a tiny counts 1, a small 2, a medium 4 and a large 8. The free plan runs 40 and starts 120, the $100 plan 200 and 600, the $500 plan 1,200 and 3,600, the $2000 plan 4,000 and 12,000. An account on the free plan runs at most 4 units, two small sandboxes, and starts 12 for nothing, until it has paid for something, a top-up of any size (`limits().now.unpaid`). `prices().tiers` gives each plan's `running_units` and `free_burst_units`, `prices().free.unpaid_units` the free plan's count before it has paid, and `prices().burst_fee` how fees are worked out (`window_minutes`, `free_starts_per_running`, `fee_micros_per_unit`, `default_budget_micros`). Before each start, the units the account started in the 15 minutes before it are counted (a moving window, so a start counts until it is 15 minutes old). Starting more than the free starts is never refused for speed: a start past them pays a burst fee of one hour of a tiny's list price, $0.0135, for each unit over, so one wholly past the line pays one hour of its own size's price (a small $0.027, a large $0.108) and one that straddles it pays only for the units past it.
+Each plan runs so many units at once, its running count, and starts three times that for nothing in any 15 minutes, its free starts. A unit is a tiny sandbox's memory: a tiny counts 1, a small 2, a medium 4, a large 8 and an xlarge 16. The free plan runs 40 and starts 120, the $100 plan 200 and 600, the $500 plan 1,200 and 3,600, the $2000 plan 4,000 and 12,000. An account on the free plan runs at most 4 units, two small sandboxes, and starts 12 for nothing, until it has paid for something, a top-up of any size (`limits().now.unpaid`). `prices().tiers` gives each plan's `running_units` and `free_burst_units`, `prices().free.unpaid_units` the free plan's count before it has paid, and `prices().burst_fee` how fees are worked out (`window_minutes`, `free_starts_per_running`, `fee_micros_per_unit`, `default_budget_micros`). Before each start, the units the account started in the 15 minutes before it are counted (a moving window, so a start counts until it is 15 minutes old). Starting more than the free starts is never refused for speed: a start past them pays a burst fee of one hour of a tiny's list price, $0.0135, for each unit over, so one wholly past the line pays one hour of its own size's price (a small $0.027, a large $0.108) and one that straddles it pays only for the units past it.
 
 `limits()` says how close the account runs to these limits: `now`, where it stands, and over a range (today, UTC, unless `from_` and `to` say otherwise, 90 days at most) what it ran against its running count, each burst (a stretch when the account was past its free starts, so every start in it paid a fee), what did not start and why, and how fast what started ran.
 

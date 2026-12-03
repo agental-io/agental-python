@@ -9,7 +9,7 @@ import typing
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypeVar
 
-Size = Literal["tiny", "small", "medium", "large"]
+Size = Literal["tiny", "small", "medium", "large", "xlarge"]
 #: What a sandbox may reach outside itself: everything, nothing, or only the addresses it is given.
 Outbound = Literal["open", "blocked", "allowlist"]
 #: Something an API key may do, or "*" for everything, now and later. guild.as-person is held only by an app a person
@@ -31,6 +31,7 @@ ApiKeyAction = Literal[
     "ssh",
     "desktop",
     "host",
+    "site.open",
     "network.write",
     "secret.read",
     "secret.write",
@@ -556,7 +557,7 @@ class SandboxInfo:
     name: str
     region: str
     size: str
-    #: running: use it. stopped: start it. creating, restoring or migrating: wait.
+    #: running: use it. stopped: start it. paused: stopped with its memory kept; start it to carry on. creating, restoring or migrating: wait.
     status: str
     host_id: str | None
     vm_isolation: bool
@@ -1050,9 +1051,9 @@ class JobInput:
 
 @dataclass
 class JobEvent:
-    """An event that starts a job: another job's run ending (job.run_finished), or mail arriving at a sandbox (email.received)."""
+    """An event that starts a job: another job's run ending (job.run_finished), mail arriving at a sandbox (email.received), or a request to an identity its sandbox holds in a guild (guild.request)."""
 
-    #: job.run_finished or email.received.
+    #: job.run_finished, email.received or guild.request.
     on: str
     #: job.run_finished: the other job's id and name, and which of its runs' ends start this one: succeeded, failed (for good, after its retries) or any.
     job: str | None = None
@@ -1061,13 +1062,18 @@ class JobEvent:
     #: email.received: the sandbox whose mail starts it, and its name.
     sandbox: str | None = None
     sandbox_name: str | None = None
+    #: guild.request: the guild and the identity whose requests start it, by id, and their names.
+    guild: str | None = None
+    guild_name: str | None = None
+    member: str | None = None
+    member_name: str | None = None
 
 
 @dataclass
 class JobRunTrigger:
     """The event that started a run, where its started_by is event."""
 
-    #: job.run_finished or email.received.
+    #: job.run_finished, email.received or guild.request.
     on: str
     #: job.run_finished: the job whose run ended, that run, and how it ended, as the command's AGENTAL_TRIGGER_JOB, AGENTAL_TRIGGER_RUN and AGENTAL_TRIGGER_OUTCOME.
     job: str | None = None
@@ -1078,6 +1084,12 @@ class JobRunTrigger:
     sandbox: str | None = None
     sandbox_name: str | None = None
     email: str | None = None
+    #: guild.request: the guild, the identity woken, and the request, as AGENTAL_TRIGGER_GUILD, AGENTAL_TRIGGER_MEMBER and AGENTAL_TRIGGER_REQUEST.
+    guild: str | None = None
+    guild_name: str | None = None
+    member: str | None = None
+    member_name: str | None = None
+    request: str | None = None
 
 
 @dataclass
@@ -2113,7 +2125,7 @@ class BudgetMonth:
 class LimitsNow:
     """Where the account stands against its plan now: its running count, what it started in the last 15 minutes against its free starts, and its burst fees against its budget.
 
-    Counts are in units: a tiny sandbox is 1, a small 2, a medium 4, a large 8. Amounts are
+    Counts are in units: a tiny sandbox is 1, a small 2, a medium 4, a large 8, an xlarge 16. Amounts are
     millionths of a US dollar.
     """
 
@@ -2743,7 +2755,7 @@ class RunsOnJob:
     branch: str | None
     #: The commit it ran for.
     commit: str | None
-    #: tiny, small, medium or large.
+    #: tiny, small, medium, large or xlarge.
     size: str
     #: waiting, starting, running, succeeded, failed, cancelled, skipped, ended (GitHub did not say how) or error (agental gave it up).
     state: str
@@ -2954,7 +2966,7 @@ class Plan:
     The first, "free", costs nothing and includes nothing: what it runs is paid from credits, its
     one credit for a card saved and top-ups. See Prices.free.
 
-    Counts are in units: a tiny sandbox is 1, a small 2, a medium 4, a large 8. A create, fork or
+    Counts are in units: a tiny sandbox is 1, a small 2, a medium 4, a large 8, an xlarge 16. A create, fork or
     start past running_units raises an ApiError 429 running_limit_reached. Starting more than
     free_burst_units in any 15 minutes costs a burst fee: see Prices.burst_fee.
     """
@@ -3350,6 +3362,26 @@ class ServerHolds:
 
 
 @dataclass
+class ServerSmt:
+    """SMT on a server: the organization's choice per server, on unless installed with --smt off."""
+
+    #: Whether SMT is on, as the server last said. None until it has been read.
+    on: bool | None
+    #: Whether it may run sandboxes with SMT on: False once installed with --smt off. A server
+    #: that says SMT is on where it is not allowed takes no new sandbox. None until read, or where
+    #: its agent is from before the choice and does not say it: it then takes none with SMT on.
+    allowed: bool | None
+
+
+@dataclass
+class ServerKsm:
+    """KSM on a server, memory pages shared between machines: always to be off."""
+
+    #: Whether KSM is on, as the server last said: one with it on takes no new sandbox. None until read.
+    on: bool | None
+
+
+@dataclass
 class Server:
     """A server of an organization's own, on the Enterprise plan."""
 
@@ -3363,6 +3395,9 @@ class Server:
     #: physical cores as counted when it joined (on x86 never fewer than half its CPUs). None
     #: where neither is known, as before it has joined: it is then not billed.
     cores: int | None
+    #: None from an API before it.
+    smt: ServerSmt | None
+    ksm: ServerKsm | None
     holds: ServerHolds
     added_at: str
 

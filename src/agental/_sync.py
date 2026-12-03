@@ -2089,7 +2089,7 @@ class Sandbox:
         return self
 
     def resize(self, size: str, restart: bool | None = None, *, max_burst_fee_micros: int | None = None) -> Sandbox:
-        """Gives it a larger size: tiny, small, medium or large, with more vCPUs, memory and disk, and its files in place.
+        """Gives it a larger size: tiny, small, medium, large or xlarge, with more vCPUs, memory and disk, and its files in place.
 
         A stopped sandbox takes it at once, and its next start boots it at it. A running one
         keeps running at its size, and the new one waits as pending_size for its next start,
@@ -2451,7 +2451,7 @@ class Sandboxes:
         the end. Each argument narrows; a list of values is any of them. Tags and metadata are
         judged as the sandbox shows them: its template's count, and its own value for a key wins.
         A metadata value of "*" is any value, the key being set; in not_metadata, the key not set.
-        status is creating, running, stopped, error, restoring or migrating; outbound is open,
+        status is creating, running, paused, stopped, error, restoring or migrating; outbound is open,
         blocked or allowlist; activity is low-cpu, disk-full, memory-full, agent-silent or not-read; stops="never" is no auto-stop time; text is found in the name or id.
         """
         found: builtins.list[Sandbox] = []
@@ -2802,10 +2802,14 @@ class Jobs:
 
         events are what else starts it: {"on": "job.run_finished", "job": "build", "outcome":
         "succeeded"} when a run of another job ends (outcome succeeded, failed for good after its
-        retries, or any, the default), and {"on": "email.received", "sandbox": "inbox"} when mail
-        arrives at a sandbox's address. The command is told what started it, as
-        AGENTAL_TRIGGER_JOB, AGENTAL_TRIGGER_RUN and AGENTAL_TRIGGER_OUTCOME, or
-        AGENTAL_TRIGGER_SANDBOX and AGENTAL_TRIGGER_EMAIL, the message's id. A run an event starts is
+        retries, or any, the default), {"on": "email.received", "sandbox": "inbox"} when mail
+        arrives at a sandbox's address, and {"on": "guild.request", "guild": "shop", "member":
+        "builder-1"} when a request to an identity the job's sandbox holds finds the sandbox stopped
+        (for a role, one stopped holder alone, and none while a holder runs); its command is then
+        "agental guild work shop --as builder-1 --once -- claude -p". The command is told what
+        started it, as AGENTAL_TRIGGER_JOB, AGENTAL_TRIGGER_RUN and AGENTAL_TRIGGER_OUTCOME,
+        AGENTAL_TRIGGER_SANDBOX and AGENTAL_TRIGGER_EMAIL, the message's id, or AGENTAL_TRIGGER_GUILD,
+        AGENTAL_TRIGGER_MEMBER and AGENTAL_TRIGGER_REQUEST. A run an event starts is
         given the inputs' defaults. A chain that comes back to the job is refused.
 
         body is the API's JSON, as POST /v1/jobs takes it; what is given by name goes over it.
@@ -3053,7 +3057,7 @@ def _inputs(inputs: Mapping[str, str | None | Mapping[str, Any]] | None) -> dict
 
 
 def _events(events: Sequence[Mapping[str, Any]] | None) -> list[dict[str, Any]] | None:
-    """A job's events as the API takes them: each a mapping with on, and job (and outcome) or sandbox."""
+    """A job's events as the API takes them: each a mapping with on, and job (and outcome), sandbox, or guild and member."""
     return None if events is None else [dict(event) for event in events]
 
 
@@ -3505,6 +3509,10 @@ class Servers:
         """Takes a server out of placement: it takes no new sandbox. Nothing on it is stopped or moved."""
         return build(Server, self._http.run(_core.one(Call("POST", f"{self._path(server_id)}/drain", replay=True))))
 
+    def open(self, server_id: str) -> Server:
+        """Puts a drained server back into placement: it takes new sandboxes again. A server opens by itself when it first joins."""
+        return build(Server, self._http.run(_core.one(Call("POST", f"{self._path(server_id)}/open", replay=True))))
+
     def declare_gone(self, server_id: str, *, label: str, reason: str, code: str | None = None) -> ServerGone:
         """Says a server is gone for good. This cannot be undone.
 
@@ -3902,7 +3910,7 @@ class Agental:
         """How close the account runs to its plan's limits, in millionths of a US dollar.
 
         now is where it stands: how many units it runs and may run at once (running_units; a
-        tiny sandbox is 1, a small 2, a medium 4, a large 8), what it started in the last 15
+        tiny sandbox is 1, a small 2, a medium 4, a large 8, an xlarge 16), what it started in the last 15
         minutes against its free starts, what it has spent on burst fees this month against its budget,
         and what one sandbox of each size would cost to start now. Over the range, today (UTC)
         unless from_ and to say otherwise, 90 days at most: what it ran against its running
@@ -4146,7 +4154,7 @@ class Agental:
         """Sets a repository's pool, given as owner/name.
 
         pool_max is 1 to 100 sandboxes of each size, template_id one of your templates, and size
-        what a plain runs-on: agental job gets (tiny, small, medium or large), each None for the
+        what a plain runs-on: agental job gets (tiny, small, medium, large or xlarge), each None for the
         default and left out to keep what was set. The template is used only where GitHub says the
         repository is private and runs no workflows from fork pull requests.
         """
