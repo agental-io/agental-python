@@ -281,7 +281,7 @@ def test_a_sandbox_is_made_with_addresses_of_its_own_and_what_it_may_reach_is_re
     agental, script = scripted(
         answer(201, sandbox(templateId="tpl_0000000000000002", network={"outbound": "allowlist", "allow": ["203.0.113.7", "192.0.2.99"]})),
         answer(200, detail(["192.0.2.99"])),
-        refusal(409, "sandbox_migrating"),
+        refusal(409, "sandbox_moving"),
         answer(200, detail(["198.51.100.0/24"])),
         answer(200, detail([])),
         refusal(501, "network_policy_unavailable"),
@@ -426,8 +426,8 @@ def test_a_read_is_sent_again_and_a_file_write_waits_a_move_out() -> None:
         httpx.Response(502, text="bad gateway"),
         httpx.ConnectError("connection refused"),
         answer(200, sandbox()),
-        refusal(409, "sandbox_migrating"),
-        refusal(409, "sandbox_migrating"),
+        refusal(409, "sandbox_moving"),
+        refusal(409, "sandbox_moving"),
         answer(200, {"path": "a.txt", "bytes": 2}),
         answer(200, {"path": "a.txt", "encoding": "text", "text": "hi"}),
         answer(200, {"path": "a.bin", "bytes": 3}),
@@ -1982,7 +1982,7 @@ def test_the_client_that_awaits_does_the_same() -> None:
         answer(201, sandbox()),
         answer(200, {"exitCode": 0, "stdout": "a\n", "stderr": "", "truncated": False}),
         stream('event: stdout\ndata: {"data":"one"}\n\nevent: exit\ndata: {"exitCode":0}\n\n'),
-        refusal(409, "sandbox_migrating"),
+        refusal(409, "sandbox_moving"),
         answer(200, {"path": "a.txt", "bytes": 2}),
         answer(204),
     )
@@ -2442,6 +2442,15 @@ def test_the_disk_for_sandboxes_is_sent_with_an_add_or_a_new_join_token_only_whe
     assert script.body(0) == {"label": "rack-2 server-01", "disk": "/dev/nvme1n1"}
     agental.servers.new_join_token(SERVER_ID, disk="/dev/nvme1n1")
     assert (script.sent[1].url.path, script.body(1)) == (f"/v1/servers/{SERVER_ID}/join-token", {"disk": "/dev/nvme1n1"})
+
+
+def test_a_servers_join_steps_are_read_in_order_and_an_api_before_them_gives_none() -> None:
+    steps = [{"step": "calledIn", "at": "2026-12-04T10:00:04.000Z"}, {"step": "diskPrepared", "at": None}]
+    agental, _ = scripted(answer(200, server(joinSteps=steps)), answer(200, server()))
+    read = agental.servers.get(SERVER_ID)
+    assert read.join_steps is not None
+    assert [(one.step, one.at) for one in read.join_steps] == [("calledIn", "2026-12-04T10:00:04.000Z"), ("diskPrepared", None)]
+    assert agental.servers.get(SERVER_ID).join_steps is None
 
 
 def test_a_server_is_declared_gone_with_its_label_and_why_and_a_refusal_says_its_code() -> None:
@@ -3555,3 +3564,28 @@ def test_a_subscription_is_signed_in_and_claudes_pasted_code_is_sealed_here_for_
     assert (script.sent[4].method, script.sent[4].url.path) == ("POST", "/v1/subscriptions/claude/code")
     assert script.body(4)["sealed"]["kid"] == key["kid"]
     assert b"pasted-code" not in script.sent[4].content
+
+
+def test_the_organizations_ssh_keys_are_listed_let_in_moved_between_templates_and_removed_each_giving_the_sandboxes_it_could_not_reach() -> None:
+    key = {"id": "key_0", "fingerprint": "SHA256:abc", "type": "ssh-ed25519", "comment": "ian@laptop", "templates": ["*"], "addedBy": "acct_1", "addedAt": "2026-12-04T10:00:00.000Z"}
+    agental, script = scripted(
+        answer(201, {"key": key, "notReached": []}),
+        answer(201, {"key": {**key, "templates": ["tpl_1"]}, "notReached": []}),
+        answer(200, {"keys": [key]}),
+        answer(200, key),
+        answer(200, {"key": {**key, "templates": ["tpl_1", "tpl_2"]}, "notReached": ["sbx_0123456789abcdef"]}),
+        answer(200, {"notReached": []}),
+    )
+    line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ian@laptop"
+    assert agental.ssh_keys.add(line).key.templates == ["*"]
+    assert (script.sent[0].method, script.sent[0].url.path, script.body(0)) == ("POST", "/v1/ssh-keys", {"publicKey": line})
+    agental.ssh_keys.add(line, templates=["tpl_1"])
+    assert script.body(1) == {"publicKey": line, "templates": ["tpl_1"]}
+    listed = agental.ssh_keys.list()
+    assert [(each.id, each.added_by) for each in listed] == [("key_0", "acct_1")]
+    assert agental.ssh_keys.get("key_0").comment == "ian@laptop"
+    assert script.sent[3].url.path == "/v1/ssh-keys/key_0"
+    assert agental.ssh_keys.set_templates("key_0", ["tpl_1", "tpl_2"]).not_reached == ["sbx_0123456789abcdef"]
+    assert (script.sent[4].method, script.body(4)) == ("PUT", {"templates": ["tpl_1", "tpl_2"]})
+    assert agental.ssh_keys.remove("key_0") == []
+    assert (script.sent[5].method, script.sent[5].url.path) == ("DELETE", "/v1/ssh-keys/key_0")

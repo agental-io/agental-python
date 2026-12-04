@@ -34,8 +34,8 @@ RESTORE_TIMEOUT = 600.0
 COMMAND_TIMEOUT = 660.0
 #: How long a request is given to answer, unless it is a command with a longer limit of its own.
 REQUEST_TIMEOUT = 300.0
-#: How many times a sandbox_migrating is waited out: a move of a running sandbox takes a minute or two.
-MIGRATING_TRIES = 18
+#: How many times a sandbox_moving is waited out: a move between servers is settled within a few minutes.
+MOVING_TRIES = 18
 
 
 @dataclass
@@ -157,8 +157,8 @@ def wait_before(failure: AgentalError, attempt: int, config: Settings, *, replay
     if not replay:
         return None
     if isinstance(failure, ApiError):
-        if failure.code == "sandbox_migrating":
-            return config.retry_delay * 10 if attempt < MIGRATING_TRIES else None
+        if failure.code == "sandbox_moving":
+            return config.retry_delay * 10 if attempt < MOVING_TRIES else None
         if failure.code == "sandbox_moved":
             return config.retry_delay if attempt < config.max_retries else None
         if failure.code in ("host_error", "internal_error"):
@@ -285,7 +285,7 @@ def until_running(path: str, info: dict[str, Any], timeout: float, config: Setti
         status = info["status"]
         if status == "running":
             return info
-        if status not in ("creating", "restoring", "migrating"):
+        if status not in ("creating", "restoring"):
             why = f": {info['error']}" if info.get("error") else "."
             raise AgentalError(f"Sandbox {info['id']} is {status}, not running{why}")
         if time.monotonic() + config.poll_interval > deadline:
@@ -598,7 +598,7 @@ OUTPUT_RECONNECTS = 5
 #: has exited and its end is not recorded yet, which the API does within its 30-second sweep.
 OUTPUT_EMPTY_CONTINUE_WAIT = 4.0
 #: The API's codes for a read that may work when sent again: it restarted, or the sandbox moved or is moving.
-_RESUMABLE_CODES = frozenset({"restarting", "sandbox_moved", "sandbox_migrating", "host_error", "internal_error"})
+_RESUMABLE_CODES = frozenset({"restarting", "sandbox_moved", "sandbox_moving", "host_error", "internal_error"})
 
 
 def output_resumable(failure: AgentalError) -> bool:

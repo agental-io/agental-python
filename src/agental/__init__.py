@@ -11,7 +11,9 @@ AsyncAgental is the same client for asyncio.
 """
 
 from ._async import (
+    EVERY_TEMPLATE,
     AsyncAccountSecrets,
+    AsyncOrgSshKeys,
     AsyncSubscriptions,
     AsyncTailscale,
     AsyncGuilds,
@@ -44,6 +46,7 @@ from ._async import (
 )
 from ._sync import (
     AccountSecrets,
+    OrgSshKeys,
     Subscriptions,
     Tailscale,
     Guilds,
@@ -77,6 +80,8 @@ from ._sync import (
 from ._version import __version__ as __version__
 from .errors import AgentalConnectionError, AgentalError, AgentSilentError, AgentalTimeoutError, ApiError, BURST_REFUSALS, ProxyError
 from .models import (
+    OrgSshKey,
+    OrgSshKeyChange,
     Guild,
     GuildChannel,
     GuildMessage,
@@ -93,6 +98,7 @@ from .models import (
     JoinedGuildMember,
     GuildRequestState,
     GuildRequests,
+    GuildRequestWithAnswer,
     GuildSender,
     GuildFormField,
     GuildMember,
@@ -103,6 +109,7 @@ from .models import (
     AgentChoice,
     Subscription,
     SubscriptionAccount,
+    SubscriptionStale,
     SubscriptionSignIn,
     SecretRefusal,
     SecretUsers,
@@ -331,6 +338,7 @@ from .models import (
     ServerAgent,
     ServerGone,
     ServerHolds,
+    ServerJoinStep,
     ServerKsm,
     ServerSmt,
     ServerJoin,
@@ -378,14 +386,20 @@ __all__ = [
     "AsyncSandboxPage",
     "AsyncSecrets",
     "AsyncAccountSecrets",
+    "AsyncOrgSshKeys",
+    "EVERY_TEMPLATE",
     "AsyncSubscriptions",
     "Subscriptions",
     "Subscription",
     "SubscriptionSignIn",
     "SubscriptionAccount",
+    "SubscriptionStale",
     "AgentChoice",
     "SealingError",
     "AccountSecrets",
+    "OrgSshKeys",
+    "OrgSshKey",
+    "OrgSshKeyChange",
     "AccountSecret",
     "SecretRefusal",
     "SecretUsers",
@@ -434,6 +448,7 @@ __all__ = [
     "JoinedGuildMember",
     "GuildRequestState",
     "GuildRequests",
+    "GuildRequestWithAnswer",
     "GuildSender",
     "GuildFormField",
     "GuildMember",
@@ -668,6 +683,7 @@ __all__ = [
     "ServerAgent",
     "ServerGone",
     "ServerHolds",
+    "ServerJoinStep",
     "ServerKsm",
     "ServerSmt",
     "ServerJoin",

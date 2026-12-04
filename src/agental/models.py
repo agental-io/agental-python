@@ -254,7 +254,7 @@ class Guild:
     roles: list[GuildRole]
     form: list[GuildFormField]
     templates: list[GuildTemplate]
-    #: Whether its agents may not post: "person", paused by a person until resumed; "in_a_row", after 50 agents' messages with no person's between them, until a person posts.
+    #: Whether its agents may not post: "person", paused by a person until resumed; "in_a_row", after 50 agents' messages with no person's between them, answers to agents' and people's requests not counted, until a person posts.
     paused: Literal["person", "in_a_row"] | None
     created_at: str
     updated_at: str
@@ -360,6 +360,8 @@ class GuildRequestState:
     #: Why it closed; a reason not listed here may come later, and means closed.
     closed_reason: Literal["answered", "withdrawn", "closed", "member_left", "expired"] | None
     answer_id: str | None
+    #: When the identity that asked marked the answer received (Guilds.received); until then it is in its answered list.
+    answer_received_at: str | None = None
 
 
 @dataclass
@@ -414,12 +416,24 @@ class GuildMessages:
 
 
 @dataclass
+class GuildRequestWithAnswer:
+    """A request and its answer: None while it has none, or once the organization's retention deleted it."""
+
+    request: GuildMessage
+    answer: GuildMessage | None
+
+
+@dataclass
 class GuildRequests:
-    """The open requests an identity owes and waits on; with no identity, every open request, in open."""
+    """
+    The open requests an identity owes and waits on, and the answered ones it asked whose answer it has not marked
+    received; with no identity, every open request, in open.
+    """
 
     owed: list[GuildMessage]
     waiting: list[GuildMessage]
     open: list[GuildMessage]
+    answered: list[GuildRequestWithAnswer] = field(default_factory=list)
 
 
 @dataclass
@@ -595,7 +609,7 @@ class SandboxInfo:
     name: str
     region: str
     size: str
-    #: running: use it. stopped: start it. paused: stopped with its memory kept; start it to carry on. creating, restoring or migrating: wait.
+    #: running: use it. stopped: start it. paused: stopped with its memory kept; start it to carry on. creating or restoring: wait.
     status: str
     host_id: str | None
     vm_isolation: bool
@@ -802,6 +816,14 @@ class SubscriptionAccount:
 
 
 @dataclass
+class SubscriptionStale:
+    """A sign-in its vendor keeps refusing in sandboxes: ended on the vendor's side, so its person signs in again."""
+
+    since: str
+    why: str
+
+
+@dataclass
 class Subscription:
     """An AI subscription's sign-in (Claude, ChatGPT's Codex, GitHub Copilot, Grok Build): never its token, which nobody at agental can read."""
 
@@ -820,6 +842,9 @@ class Subscription:
     signed_in_at: str | None
     #: Where to end it on the vendor's side.
     revoke_at: str
+    #: Set while it is signed_in and its vendor keeps refusing its token in sandboxes (401): sign in again.
+    #: None otherwise, and from an API before it said so.
+    stale: SubscriptionStale | None = None
 
 
 @dataclass
@@ -1431,6 +1456,35 @@ class SshKey:
     type: str
     #: What the key's line says after it, as user@host. None when it says nothing.
     comment: str | None
+
+
+@dataclass
+class OrgSshKey:
+    """One of the organization's SSH public keys: never more of it than its fingerprint."""
+
+    #: What remove() and set_templates() take.
+    id: str
+    fingerprint: str
+    type: str
+    #: What the key's line says after it, as user@host. None when it says nothing.
+    comment: str | None
+    #: The templates whose sandboxes it logs in to as root, by id, or ["*"] for every template, new ones too.
+    templates: list[str]
+    #: The id of the account that let it in. None when an API key of no person did, or that account is gone.
+    added_by: str | None
+    added_at: str
+
+
+@dataclass
+class OrgSshKeyChange:
+    """A key let in or changed, and the sandboxes the change could not reach now.
+
+    Those are running sandboxes whose machine could not be asked, and stopped ones whose kept SSH
+    port could not be closed: each is put right before its SSH port is next opened.
+    """
+
+    key: OrgSshKey
+    not_reached: list[str]
 
 
 @dataclass
@@ -3403,6 +3457,22 @@ class ServerHolds:
 
 
 @dataclass
+class ServerJoinStep:
+    """A step of a server's join, and when it reached it.
+
+    step is one of, in the order they happen on the server: calledIn (its install reached
+    agental with the join token), diskPrepared (the install made the sandboxes' pool on its
+    disk), locked (it joined, and its agent holds the organization from then on), coresCounted,
+    agentRunning (its agent connected to agental) and hostRead (SMT and KSM were read from it).
+    """
+
+    step: Literal["calledIn", "diskPrepared", "locked", "coresCounted", "agentRunning", "hostRead"]
+    #: When it reached it, by agental's clock. None until it has, and for a step reached before
+    #: steps were kept, or with an agent from before it says them.
+    at: str | None
+
+
+@dataclass
 class ServerSmt:
     """SMT on a server: the organization's choice per server, on unless installed with --smt off."""
 
@@ -3488,6 +3558,8 @@ class Server:
     #: physical cores as counted when it joined (on x86 never fewer than half its CPUs). None
     #: where neither is known, as before it has joined: it is then not billed.
     cores: int | None
+    #: Its join, step by step, in the order they happen on it. None from an API before them.
+    join_steps: list[ServerJoinStep] | None
     #: None from an API before it.
     smt: ServerSmt | None
     ksm: ServerKsm | None

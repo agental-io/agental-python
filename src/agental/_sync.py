@@ -55,6 +55,7 @@ from .models import (
     GuildNotes,
     GuildPlan,
     GuildRequests,
+    GuildRequestWithAnswer,
     GuildTemplate,
     JoinedGuildMember,
     MyGuild,
@@ -169,6 +170,8 @@ from .models import (
     Webhook,
     build,
     json_of,
+    OrgSshKey,
+    OrgSshKeyChange,
 )
 
 CommandLine = str | list[str] | tuple[str, ...]
@@ -1207,6 +1210,56 @@ class AccountSecrets:
         return _seal_for_account(self._http, self._roots, name, value, hosts, "variable")
 
 
+#: Every template, new ones too: what an organization SSH key given no templates logs in to.
+EVERY_TEMPLATE = "*"
+
+
+class OrgSshKeys:
+    """The organization's SSH public keys (#2484): each logs in as root to the sandboxes of every
+    template, or of the templates picked for it. A key let in reaches the sandboxes that run now at
+    once; a key removed is taken out of them at once, and out of stopped ones before they next run.
+    Neither turns SSH on: a template's or a sandbox's SSH does that.
+
+    Only an API key that reaches the whole organization may use these.
+    """
+
+    def __init__(self, http: _Http) -> None:
+        self._http = http
+
+    def _path(self, key_id: str) -> str:
+        return f"/v1/ssh-keys/{quote(key_id, safe='')}"
+
+    def list(self) -> builtins.list[OrgSshKey]:
+        """The keys, in the order they were added."""
+        body = self._http.run(_core.one(Call("GET", "/v1/ssh-keys", replay=True)))
+        return [build(OrgSshKey, each) for each in body["keys"]]
+
+    def get(self, key_id: str) -> OrgSshKey:
+        return build(OrgSshKey, self._http.run(_core.one(Call("GET", self._path(key_id), replay=True))))
+
+    def add(self, public_key: str, *, templates: builtins.list[str] | None = None) -> OrgSshKeyChange:
+        """Lets one OpenSSH public key line in, as "ssh-ed25519 AAAA... you@laptop", to the
+        sandboxes of the templates given by id, or of every template when none are. A key the
+        organization has already is answered as it is, its templates unchanged: set_templates()
+        changes them."""
+        body: dict[str, Any] = {"publicKey": public_key}
+        if templates is not None:
+            body["templates"] = list(templates)
+        # Adding the same key twice answers the key as it is, so a lost answer is safely asked again.
+        # The answer to a second ask says no sandbox was missed: the first ask's own notReached, lost with it, is not known.
+        return build(OrgSshKeyChange, self._http.run(_core.one(Call("POST", "/v1/ssh-keys", body=body, replay=True))))
+
+    def set_templates(self, key_id: str, templates: builtins.list[str]) -> OrgSshKeyChange:
+        """Changes the templates whose sandboxes a key logs in to: ids, or [EVERY_TEMPLATE]."""
+        return build(OrgSshKeyChange, self._http.run(_core.one(Call("PUT", self._path(key_id), body={"templates": list(templates)}, replay=True))))
+
+    def remove(self, key_id: str) -> builtins.list[str]:
+        """Removes a key from the organization and every sandbox of it. Gives the sandboxes it
+        could not reach now, which lose it before their SSH port next opens."""
+        body = self._http.run(_core.one(Call("DELETE", self._path(key_id))))
+        return list(body["notReached"])
+
+
 def _seal_for_account(http: _Http, roots: Sequence[str], name: str, value: str, hosts: Sequence[str], purpose: str) -> builtins.list[sealed.SealedEnvelope]:
     """Seals value for the account, here, to every key of agental's servers the API publishes, each
     checked against the root keys first: a variable, or the account's Tailscale OAuth client's
@@ -1494,9 +1547,25 @@ class Guilds:
         return int(answer["place"])
 
     def requests(self, name: str, *, as_: str | None = None) -> GuildRequests:
-        """The open requests an identity owes and waits on; with no identity, every open request, in open."""
+        """
+        The open requests an identity owes and waits on, and those it asked that were answered, with their answers, until
+        it marks them received; with no identity, every open request, in open.
+        """
         query = {} if as_ is None else {"as": as_}
         return build(GuildRequests, self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/requests", query=query, replay=True))))
+
+    def request(self, name: str, request_id: str) -> GuildRequestWithAnswer:
+        """A request by its ID, open or closed, with its answer once it has one. Reading it marks nothing."""
+        path = f"/v1/guilds/{quote(name, safe='')}/requests/{quote(request_id, safe='')}"
+        return build(GuildRequestWithAnswer, self._http.run(_core.one(Call("GET", path, replay=True))))
+
+    def received(self, name: str, request_id: str, as_: str) -> GuildRequestWithAnswer:
+        """
+        Marks the answer to a request the identity as_ asked received: it leaves its answered list, and wakes its stopped
+        sandbox no more. Only the identity that asked marks it, once (409 answer_received after).
+        """
+        path = f"/v1/guilds/{quote(name, safe='')}/requests/{quote(request_id, safe='')}/received"
+        return build(GuildRequestWithAnswer, self._http.run(_core.one(Call("POST", path, body={"as": as_}))))
 
     def claim(self, name: str, request_id: str, as_: str) -> GuildMessage:
         """Takes a request to your role for 30 minutes, so that no other holder answers it meanwhile."""
@@ -2524,7 +2593,7 @@ class Sandboxes:
         the end. Each argument narrows; a list of values is any of them. Tags and metadata are
         judged as the sandbox shows them: its template's count, and its own value for a key wins.
         A metadata value of "*" is any value, the key being set; in not_metadata, the key not set.
-        status is creating, running, paused, stopped, error, restoring or migrating; outbound is open,
+        status is creating, running, paused, stopped, error or restoring; outbound is open,
         blocked or allowlist; activity is low-cpu, disk-full, memory-full, agent-silent or not-read; stops="never" is no auto-stop time; text is found in the name or id.
         """
         found: builtins.list[Sandbox] = []
@@ -3895,6 +3964,8 @@ class Agental:
         self.api_keys = ApiKeys(self._http)
         #: The account's secrets, sealed here before they are sent so that only agental's servers can open them: templates and sandboxes use them.
         self.secrets = AccountSecrets(self._http)
+        #: The organization's SSH public keys, each logging in as root to the sandboxes of every template or of picked ones, and taken out of each once removed.
+        self.ssh_keys = OrgSshKeys(self._http)
         #: The account's AI subscriptions, signed in on agental's servers and kept sealed: templates and sandboxes pick them per agent.
         self.subscriptions = Subscriptions(self._http)
         #: The account's Tailscale OAuth client, its secret sealed here: sandboxes join the account's tailnet with it.
