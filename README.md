@@ -258,7 +258,7 @@ On the Enterprise plan, an organization's sandboxes can run on servers of its ow
 
 ```python
 added = agental.servers.add("rack-2 server-01")
-print(added.join.install_command)  # run it on the server, with the disk for sandboxes in place of /dev/DISK; shown this once
+print(added.join.install_command)  # run it on the server as root; shown this once. disk="/dev/nvme1n1" names the disk for sandboxes in it, else it has /dev/DISK
 
 agental.servers.list()  # each with its agent's state, its cores and what it holds
 agental.servers.get(added.server.id)
@@ -281,7 +281,7 @@ agental.offload.get()
 
 ## When it stops
 
-A sandbox is stopped once it has run for its time limit since its last start, and its disk is kept. The limit is `ttl_seconds`, in seconds: give it when you make a sandbox, on a template's start, or later.
+A sandbox is deleted once it has run for its time limit since its last start, unless you set `on_timeout` to `'stop'` (its disk is kept) or `'pause'` (its memory too). The limit is `ttl_seconds`, in seconds: give it when you make a sandbox, on a template's start, or later.
 
 ```python
 from datetime import datetime, timezone

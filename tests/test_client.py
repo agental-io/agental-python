@@ -2436,6 +2436,14 @@ def test_an_organizations_own_servers_are_added_listed_read_drained_and_removed_
     assert len(script.sent) == 6
 
 
+def test_the_disk_for_sandboxes_is_sent_with_an_add_or_a_new_join_token_only_when_it_is_named() -> None:
+    agental, script = scripted(answer(201, to_join()), answer(200, to_join()))
+    agental.servers.add("rack-2 server-01", disk="/dev/nvme1n1")
+    assert script.body(0) == {"label": "rack-2 server-01", "disk": "/dev/nvme1n1"}
+    agental.servers.new_join_token(SERVER_ID, disk="/dev/nvme1n1")
+    assert (script.sent[1].url.path, script.body(1)) == (f"/v1/servers/{SERVER_ID}/join-token", {"disk": "/dev/nvme1n1"})
+
+
 def test_a_server_is_declared_gone_with_its_label_and_why_and_a_refusal_says_its_code() -> None:
     agental, script = scripted(
         answer(200, {"gone": True, "sandboxesWaiting": 3}),
@@ -2455,6 +2463,29 @@ def test_a_server_is_declared_gone_with_its_label_and_why_and_a_refusal_says_its
         agental.servers.declare_gone(SERVER_ID, label="rack-2 server-01", reason="The machine's motherboard failed.")
     assert (refused.value.status, refused.value.code) == (409, "box_not_lost")
     assert len(script.sent) == 2
+
+
+def test_a_server_says_its_own_bucket_and_a_key_said_lost_is_sent_by_its_id_and_refused_while_held() -> None:
+    key_id = "0123456789abcdef0123456789abcdef"
+    own_bucket = {"bucketId": "a" * 64, "keyIds": [key_id], "checkedAt": "2026-12-03T09:00:00.000Z", "ok": True, "differs": None}
+    agental, script = scripted(
+        answer(200, server(ownBucket=own_bucket, stays=[{"sandboxId": "sbx_1", "name": "kept", "why": "Its snapshots on this server keep it here: snp_1.", "snapshots": ["snp_1"]}])),
+        answer(200, {"sandboxesLost": ["sbx_2"]}),
+        refusal(409, "key_still_held"),
+    )
+
+    read = agental.servers.get(SERVER_ID)
+    assert read.own_bucket is not None
+    assert (read.own_bucket.key_ids, read.own_bucket.ok, read.own_bucket.differs) == ([key_id], True, None)
+    assert read.stays is not None and read.stays[0].snapshots == ["snp_1"]
+
+    lost = agental.servers.own_key_lost(key_id)
+    assert lost.sandboxes_lost == ["sbx_2"]
+    assert (script.sent[1].method, script.sent[1].url.path) == ("POST", f"/v1/own-bucket/keys/{key_id}/lost")
+
+    with pytest.raises(ApiError) as refused:
+        agental.servers.own_key_lost(key_id)
+    assert (refused.value.status, refused.value.code) == (409, "key_still_held")
 
 
 def test_a_servers_readings_send_only_the_window_asked_for_and_a_point_it_was_away_has_no_percents() -> None:

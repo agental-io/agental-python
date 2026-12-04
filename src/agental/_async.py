@@ -138,6 +138,7 @@ from .models import (
     ServerGone,
     ServerReadings,
     ServerRemoved,
+    OwnKeyLost,
     ServerToJoin,
     Size,
     Snapshot,
@@ -1929,7 +1930,7 @@ class AsyncSandbox:
         return self
 
     async def auto_stop(self) -> SandboxAutoStop:
-        """When it is to be stopped, how many seconds that is from now, and what decided it.
+        """When its time limit is to run out, how many seconds that is from now, and what decided it.
 
         set_by says whether that is its last start and ttl_seconds, or a move of the stop.
         auto_stop_at is None when it is not running, or has no time limit. info.auto_stop_at
@@ -3172,6 +3173,8 @@ _PART_TRIES = 3
 _PART_TIMEOUT = 600.0
 #: An ARG's name, as docker build --build-arg takes it.
 _ARG_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*", re.ASCII)
+# How long dropping a given-up build's context may take, in seconds, before it is left to expire.
+_DROP_TIMEOUT = 10.0
 
 
 class AsyncImageBuild:
@@ -3391,16 +3394,34 @@ class AsyncImages:
         await self._made_and_idle(name)
         upload = await self._http.run(_core.one(Call("POST", f"{_image_path(name)}/contexts", body={"bytes": size})))
         context_id = upload["context"]["id"]
-        sha256, etags = await self._upload(context, upload["parts"], size)
-        await self._http.run(_core.one(Call("POST", f"{_image_path(name)}/contexts/{quote(context_id, safe='')}/complete", body={"etags": etags})))
-        body: dict[str, Any] = {"contextId": context_id, "contextHash": sha256, "dockerfile": text}
-        if context.dockerfile != "Dockerfile":
-            body["dockerfilePath"] = context.dockerfile
-        if given:
-            body["args"] = given
-        body["copyHashes"] = copy_hashes
-        started = await self._http.run(_core.one(Call("POST", f"{_image_path(name)}/builds", body=body)))
+        context_path = f"{_image_path(name)}/contexts/{quote(context_id, safe='')}"
+        try:
+            sha256, etags = await self._upload(context, upload["parts"], size)
+            await self._http.run(_core.one(Call("POST", f"{context_path}/complete", body={"etags": etags})))
+            body: dict[str, Any] = {"contextId": context_id, "contextHash": sha256, "dockerfile": text}
+            if context.dockerfile != "Dockerfile":
+                body["dockerfilePath"] = context.dockerfile
+            if given:
+                body["args"] = given
+            body["copyHashes"] = copy_hashes
+            started = await self._http.run(_core.one(Call("POST", f"{_image_path(name)}/builds", body=body)))
+        except BaseException:
+            # Cancelled and Ctrl-C (KeyboardInterrupt) too: the build is given up either way.
+            await self._drop_context(context_path)
+            raise
         return AsyncImageBuild(self._http, build(ImageBuildInfo, started))
+
+    async def _drop_context(self, context_path: str) -> None:
+        """Lets go of a context no build took, when the build is given up, so that it stops counting towards contexts_waiting now instead of when it expires a day later.
+
+        What it answers is left: the error that gave up the build is the one raised, a context not
+        dropped is deleted when it expires, and one a build took (409 context_in_use) is that build's.
+        """
+        try:
+            # A few seconds at most: the build is given up already, perhaps for a network that stalled, and the context expires anyway.
+            await self._http.run(_core.one(Call("DELETE", context_path, timeout=_DROP_TIMEOUT)))
+        except Exception:
+            pass
 
     async def _made_and_idle(self, name: str) -> None:
         """Makes the image where it is not there, and refuses one with a build under way before anything is uploaded.
@@ -3539,14 +3560,16 @@ class AsyncServers:
         body = await self._http.run(_core.one(Call("GET", "/v1/servers", replay=True)))
         return [build(Server, each) for each in body["servers"]]
 
-    async def add(self, label: str, *, code: str | None = None) -> ServerToJoin:
+    async def add(self, label: str, *, disk: str | None = None, code: str | None = None) -> ServerToJoin:
         """Adds a server, named label, unique in the organization, and answers with the one-time token and install line it joins with, shown this once.
 
+        disk is the disk for sandboxes, a path under /dev as /dev/nvme1n1, which has to hold nothing:
+        the line names it, and without it has /dev/DISK in its place, to put in by hand.
         It takes no sandbox until it has joined. A label the organization has already is refused
         with server_label_taken. It is sent once, so a lost answer is not sent again: list the
         servers, and give the one added a new join token.
         """
-        return build(ServerToJoin, await self._http.run(_core.one(Call("POST", "/v1/servers", body=_with_code({"label": label}, code)))))
+        return build(ServerToJoin, await self._http.run(_core.one(Call("POST", "/v1/servers", body=_with_code({"label": label, **({} if disk is None else {"disk": disk})}, code)))))
 
     async def get(self, server_id: str) -> Server:
         """One of the organization's own servers. One it does not have raises an ApiError with the code server_not_found."""
@@ -3570,12 +3593,14 @@ class AsyncServers:
         query = {key: value for key, value in {"since": _utc(since), "until": _utc(until), "everyMinutes": None if every_minutes is None else str(every_minutes)}.items() if value is not None}
         return build(ServerReadings, await self._http.run(_core.one(Call("GET", f"{self._path(server_id)}/readings", query=query or None, replay=True))))
 
-    async def new_join_token(self, server_id: str, *, code: str | None = None) -> ServerToJoin:
+    async def new_join_token(self, server_id: str, *, disk: str | None = None, code: str | None = None) -> ServerToJoin:
         """A new join token and install line for a server that has not joined, shown this once. The one it had stops working at once.
+
+        disk, as for add, is put in the install line.
 
         One that has joined raises an ApiError with the code box_already_joined.
         """
-        return build(ServerToJoin, await self._http.run(_core.one(Call("POST", f"{self._path(server_id)}/join-token", body=_with_code({}, code)))))
+        return build(ServerToJoin, await self._http.run(_core.one(Call("POST", f"{self._path(server_id)}/join-token", body=_with_code({} if disk is None else {"disk": disk}, code)))))
 
     async def drain(self, server_id: str) -> Server:
         """Takes a server out of placement: it takes no new sandbox. Nothing on it is stopped or moved."""
@@ -3597,6 +3622,17 @@ class AsyncServers:
         """
         body = _with_code({"label": label, "reason": reason}, code)
         return build(ServerGone, await self._http.run(_core.one(Call("POST", f"{self._path(server_id)}/declare-gone", body=body))))
+
+    async def own_key_lost(self, key_id: str, *, code: str | None = None) -> OwnKeyLost:
+        """Says the organization's key key_id, of its own bucket, is lost for good. This cannot be undone.
+
+        Only once no server of the organization holds the key and there is no copy of it: every
+        archive sealed under it is then lost, since nobody, agental included, can open it, and each
+        such sandbox is said lost and cannot be started. A server that still holds it (a server's
+        own_bucket.key_ids says which it holds) raises an ApiError with the code key_still_held.
+        """
+        path = f"/v1/own-bucket/keys/{quote(key_id, safe='')}/lost"
+        return build(OwnKeyLost, await self._http.run(_core.one(Call("POST", path, body=_with_code({}, code)))))
 
     async def remove(self, server_id: str, *, code: str | None = None) -> ServerRemoved:
         """Removes a server that holds nothing. Then run uninstall_command on it: its disks are left as they are.

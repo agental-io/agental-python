@@ -609,7 +609,7 @@ class SandboxInfo:
     ttl_seconds: int | None
     #: What its time limit does when it runs out: "delete" (with its disk), "stop" and keep its disk, or "pause", keeping its memory too.
     on_timeout: Literal["delete", "stop", "pause"]
-    #: When it is to be stopped: the time set_auto_stop() moved the stop of this run to, or else its last start and ttl_seconds. None when it is not running.
+    #: When its time limit is to run out: the time set_auto_stop() moved the stop of this run to, or else its last start and ttl_seconds. None when it is not running.
     auto_stop_at: str | None
     subdomain: str | None
     shared: bool
@@ -652,7 +652,7 @@ class SandboxInfo:
 
 @dataclass
 class SandboxAutoStop:
-    """When a running sandbox is to be stopped, how many seconds that is from now, and what decided it."""
+    """When a running sandbox's time limit is to run out, how many seconds that is from now, and what decided it."""
 
     sandbox_id: str
     status: str
@@ -3423,6 +3423,44 @@ class ServerKsm:
 
 
 @dataclass
+class ServerOwnBucket:
+    """The bucket of the organization's own a server archives its sandboxes to, as the server last said it.
+
+    agental never holds the bucket's credentials or the organization's keys: it knows them by
+    these ids alone, and asks the organization's servers for everything else.
+    """
+
+    #: The bucket, by an id the server gives it (the SHA-256 of its store's host and its name).
+    bucket_id: str
+    #: The ids of the organization's keys the server holds; the first seals new archives.
+    key_ids: list[str]
+    #: When the server last tried the bucket.
+    checked_at: str
+    #: Whether that try worked. A server whose bucket does not work archives nothing and brings nothing back.
+    ok: bool
+    #: How the organization's other servers are set otherwise (another bucket, none, or not this
+    #: key), which would keep an archive from coming back on them. None where they all match.
+    differs: str | None
+
+
+@dataclass
+class ServerStay:
+    """A stopped sandbox a drained server keeps, and why: by the snapshots that hold it, where those are why."""
+
+    sandbox_id: str
+    name: str
+    why: str
+    snapshots: list[str]
+
+
+@dataclass
+class OwnKeyLost:
+    """The sandboxes said lost with an organization key said lost."""
+
+    sandboxes_lost: list[str]
+
+
+@dataclass
 class ServerUpdate:
     """A server's agent: the version it runs, the one it is to take, and whether it waits for the organization's update window."""
 
@@ -3454,6 +3492,11 @@ class Server:
     smt: ServerSmt | None
     ksm: ServerKsm | None
     holds: ServerHolds
+    #: The bucket of the organization's own it archives its sandboxes to; None where none is set
+    #: (they then stay on it), and from an API before it.
+    own_bucket: ServerOwnBucket | None
+    #: While it is drained, each stopped sandbox it keeps and why. None from an API before it.
+    stays: list[ServerStay] | None
     added_at: str
     #: Its agent's updates. None from an API before them.
     update: ServerUpdate | None
@@ -3466,7 +3509,8 @@ class ServerJoin:
     #: The one-time token its agent joins with.
     token: str
     expires_at: str
-    #: The line to run as root on the server, with the disk for sandboxes in place of /dev/DISK.
+    #: The line to run as root on the server. It names the disk for sandboxes where one was given,
+    #: and has /dev/DISK in its place otherwise.
     install_command: str
 
 

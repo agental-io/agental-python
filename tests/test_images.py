@@ -227,10 +227,17 @@ class Stand:
     with its ETag (or what fail_part says for that try), and the build's log comes in pieces, then ready.
     """
 
-    def __init__(self, part_bytes: int = 4096, fail_part: Callable[[int, int], httpx.Response | Exception | None] | None = None, image: httpx.Response | None = None) -> None:
+    def __init__(
+        self,
+        part_bytes: int = 4096,
+        fail_part: Callable[[int, int], httpx.Response | Exception | None] | None = None,
+        image: httpx.Response | None = None,
+        started: httpx.Response | None = None,
+    ) -> None:
         self.part_bytes = part_bytes
         self.fail_part = fail_part
         self.image = image
+        self.started = started
         self.sent: list[httpx.Request] = []
         self.parts: dict[int, bytes] = {}
         self.tries: dict[int, int] = {}
@@ -265,7 +272,9 @@ class Stand:
         if route == "POST /v1/images/my-app/contexts/imc_1/complete":
             return answer(200, {"id": "imc_1", "image": "my-app", "bytes": self.declared, "state": "waiting", "createdAt": "", "expiresAt": ""})
         if route == "POST /v1/images/my-app/builds":
-            return answer(202, build_info())
+            return self.started or answer(202, build_info())
+        if route == "DELETE /v1/images/my-app/contexts/imc_1":
+            return answer(200, {"id": "imc_1", "image": "my-app", "bytes": self.declared, "state": "dropped", "createdAt": "", "expiresAt": ""})
         if route == "GET /v1/images/my-app/builds/1/log":
             return answer(200, self.logs.pop(0) if self.logs else log("", 40, "ready"))
         if route == "GET /v1/images/my-app/builds/1":
@@ -405,6 +414,28 @@ def test_a_windows_junction_is_taken_for_a_link_to_an_absolute_path_and_refused_
     assert _is_junction(junction)  # type: ignore[arg-type]
     assert not _is_junction(other_reparse_point)  # type: ignore[arg-type]
     assert not _is_junction(os.lstat("."))
+
+
+def test_a_build_refused_after_its_context_was_uploaded_drops_the_context_and_the_refusal_is_what_is_raised(tmp_path: Path) -> None:
+    stand = Stand(started=refusal(402, "billing_required"))
+    with pytest.raises(ApiError) as refused:
+        stand.client().images.build("my-app", build_folder(tmp_path))
+    assert refused.value.code == "billing_required"
+    assert stand.api()[-2:] == ["POST /v1/images/my-app/builds", "DELETE /v1/images/my-app/contexts/imc_1"]
+
+
+def test_a_part_the_bucket_refuses_drops_the_context_and_a_build_that_starts_drops_nothing(tmp_path: Path) -> None:
+    refused = Stand(fail_part=lambda number, tries: answer(403, None) if number == 1 else None)
+    with pytest.raises(AgentalError):
+        refused.client().images.build("my-app", build_folder(tmp_path))
+    assert "POST /v1/images/my-app/builds" not in refused.api()
+    assert refused.api()[-1] == "DELETE /v1/images/my-app/contexts/imc_1"
+
+    again = tmp_path / "again"
+    again.mkdir()
+    started = Stand()
+    started.client().images.build("my-app", build_folder(again))
+    assert not any(one.method == "DELETE" for one in started.sent)
 
 
 def test_a_build_under_way_or_a_dockerfile_the_api_would_refuse_is_refused_before_anything_is_uploaded(tmp_path: Path) -> None:
