@@ -294,13 +294,16 @@ def until_running(path: str, info: dict[str, Any], timeout: float, config: Setti
         info = yield from one(Call("GET", path, replay=True))
 
 
-def start(path: str, wait: bool, timeout: float, config: Settings, max_fee_micros: int | None = None, without_memory: bool = False) -> Steps:
-    """Starts a sandbox, and waits until it is running unless told not to. It returns the sandbox and what the start paid in burst fees.
-    without_memory starts it from its disk and lets the memory it was stopped with go, for good."""
+def start(
+    path: str, wait: bool, timeout: float, config: Settings, max_fee_micros: int | None = None, without_memory: bool = False, action: str = "start"
+) -> Steps:
+    """Starts a sandbox, or resumes a paused one (action "resume"), and waits until it is running unless told not to. It
+    returns the sandbox and what the start paid in burst fees. without_memory starts it from its disk and lets the memory it
+    was stopped with go, for good."""
     fee: int | None = None
     try:
         body = {"withoutMemory": True} if without_memory else None
-        answer: Answer = yield Call("POST", f"{path}/start", body=body, headers=burst_headers(max_fee_micros), replay=True)
+        answer: Answer = yield Call("POST", f"{path}/{action}", body=body, headers=burst_headers(max_fee_micros), replay=True)
         info, fee = answer.body, burst_fee_of(answer.headers)
     except ApiError as error:
         # Whether the start worked is not known yet: the sandbox's status will say.
@@ -331,8 +334,19 @@ def archive(path: str, wait: bool, timeout: float, config: Settings) -> Steps:
     return info
 
 
-def stop(path: str, keep_memory: bool, timeout: float, config: Settings) -> Steps:
-    answer: Answer = yield Call("POST", f"{path}/stop", body={"keepMemory": True} if keep_memory else None, replay=True)
+def stop(path: str, timeout: float, config: Settings, action: str = "stop") -> Steps:
+    """Stops a sandbox, or pauses it (action "pause", which keeps its memory), and reads it until it has while its memory is written."""
+    try:
+        answer: Answer = yield Call("POST", f"{path}/{action}", replay=True)
+    except ApiError as error:
+        # A pause sent again after one that ended with its disk only, its memory not kept, is refused as one of a sandbox
+        # stopped with its disk only. That pause happened: the sandbox, with memoryLost, is its answer.
+        if action != "pause" or error.code != "invalid_state":
+            raise
+        info = yield from one(Call("GET", path, replay=True))
+        if info["status"] != "stopped" or not info.get("memoryLost"):
+            raise
+        return info
     info = answer.body
     if answer.status != 202:
         return info
@@ -344,9 +358,10 @@ def stop(path: str, keep_memory: bool, timeout: float, config: Settings) -> Step
         if operation_id:
             operation = (yield from one(Call("GET", f"/v1/operations/{operation_id}", replay=True)))["operation"]
             if operation["status"] == "failed":
-                raise AgentalError(f"Sandbox {info['id']} was not stopped: {operation.get('error') or 'the stop failed'}")
+                done = "paused" if action == "pause" else "stopped"
+                raise AgentalError(f"Sandbox {info['id']} was not {done}: {operation.get('error') or f'the {action} failed'}")
         if time.monotonic() + config.poll_interval > deadline:
-            raise AgentalTimeoutError(f"Sandbox {info['id']} was still writing its memory after {timeout:g} s. The stop goes on.")
+            raise AgentalTimeoutError(f"Sandbox {info['id']} was still writing its memory after {timeout:g} s. The {action} goes on.")
         yield Sleep(config.poll_interval)
         info = yield from one(Call("GET", path, replay=True))
     return info

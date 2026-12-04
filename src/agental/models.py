@@ -263,6 +263,44 @@ class Guild:
 
 
 @dataclass
+class GuildProblem:
+    """One thing a create would refuse a planned guild for: the field it is about (name, roles[1].postsTo, templates[0]), and the code a create would answer."""
+
+    field: str
+    code: str
+    message: str
+
+
+@dataclass
+class PlannedGuildTemplate:
+    """A template a planned guild would be attached to, found in the organization, with the roles its sandboxes would take; None for any."""
+
+    template_id: str
+    template_name: str
+    roles: list[str] | None
+
+
+@dataclass
+class PlannedGuild:
+    """A guild as a create would make it, with the defaults filled in."""
+
+    name: str
+    brief: str
+    roles: list[GuildRole]
+    form: list[GuildFormField]
+    templates: list[PlannedGuildTemplate]
+
+
+@dataclass
+class GuildPlan:
+    """A guild checked before it is made: as it would be made, and every problem; ok when there are none."""
+
+    ok: bool
+    problems: list[GuildProblem]
+    guild: PlannedGuild
+
+
+@dataclass
 class GuildMember:
     """An identity in a guild, and who holds it: a sandbox, an agent outside agental, or None while it is vacant."""
 
@@ -569,8 +607,8 @@ class SandboxInfo:
     stopped_at: str | None
     #: Seconds it runs after a start before it is stopped. None is the deployment's default.
     ttl_seconds: int | None
-    #: What its time limit does when it runs out: "delete" (with its disk), "stop" and keep its disk, or "stop_with_memory", keeping its memory too.
-    on_timeout: Literal["delete", "stop", "stop_with_memory"]
+    #: What its time limit does when it runs out: "delete" (with its disk), "stop" and keep its disk, or "pause", keeping its memory too.
+    on_timeout: Literal["delete", "stop", "pause"]
     #: When it is to be stopped: the time set_auto_stop() moved the stop of this run to, or else its last start and ttl_seconds. None when it is not running.
     auto_stop_at: str | None
     subdomain: str | None
@@ -1177,7 +1215,7 @@ class Job:
     overlap: str
     #: start: a run starts a stopped sandbox, and stops it again after. skip: a run that finds it stopped is skipped. None for a job on fresh sandboxes.
     if_stopped: str | None
-    #: stop, stop_with_memory or delete: what a run does to its sandbox after. None for a job on fresh sandboxes.
+    #: stop, pause or delete: what a run does to its sandbox after. None for a job on fresh sandboxes.
     after: str | None
     enabled: bool
     #: Why it paused itself: after 10 runs one after another failed for good, or its sandbox was deleted. None for one paused by hand, or on.
@@ -1342,6 +1380,9 @@ class HostRoute:
     proxy: str
     #: The public address. None when the route is not public or public addresses are off.
     url: str | None
+    #: Who may open the address: "anyone", or "organization" for your organization's people and keys with site.open.
+    #: None for a port with no address.
+    access: Literal["anyone", "organization"] | None = None
 
 
 @dataclass
@@ -1746,7 +1787,7 @@ class Policy:
     telemetry: bool
     #: Whether GitHub Actions jobs can run on sandboxes here: an organization connects GitHub in the console, and a job asks for runs-on: agental or agental-<size>. False from an API older than that.
     runs_on: bool = False
-    #: Whether a sandbox can be stopped with its memory kept here: stop(keep_memory=True). False from an API older than that.
+    #: Whether a sandbox can be paused here: pause(). False from an API older than that.
     keep_memory: bool = False
     #: Whether a sandbox's terminal can be opened here: a login shell in it, over a WebSocket (POST /v1/sandboxes/{id}/terminal). False from an API older than that.
     terminal: bool = False
@@ -3382,6 +3423,20 @@ class ServerKsm:
 
 
 @dataclass
+class ServerUpdate:
+    """A server's agent: the version it runs, the one it is to take, and whether it waits for the organization's update window."""
+
+    #: The agent version it runs, as it last said. None until it has said.
+    runs: str | None
+    #: The version agental's servers run now, which it is to take.
+    wanted: str | None
+    #: Where it waits for the organization's update window: when the window next opens. None when it takes the wanted version now, or runs it.
+    waiting_for: str | None
+    #: Whether it runs a version below the latest security release agental marked, or has not said which: it then takes the wanted version at once, outside its window too.
+    urgent: bool
+
+
+@dataclass
 class Server:
     """A server of an organization's own, on the Enterprise plan."""
 
@@ -3400,6 +3455,8 @@ class Server:
     ksm: ServerKsm | None
     holds: ServerHolds
     added_at: str
+    #: Its agent's updates. None from an API before them.
+    update: ServerUpdate | None
 
 
 @dataclass
@@ -3505,6 +3562,29 @@ class CoreDays:
     core_days: int
     #: Every day's cores past the commitment added up.
     extra_core_days: int
+
+
+@dataclass
+class WeeklyWindow:
+    """A weekly window, by the wall clock of its time zone, in which the organization's own servers take a new agent."""
+
+    #: monday to sunday.
+    day: str
+    #: The hour it opens, 0 to 23, on the clock of time_zone.
+    hour: int
+    #: An IANA time zone, as Europe/Berlin.
+    time_zone: str
+    #: How long it stays open, 1 to 12 hours.
+    hours: int
+
+
+@dataclass
+class UpdateWindowSetting:
+    """When the organization's own servers take a new agent: inside window, or at once when it is None."""
+
+    window: WeeklyWindow | None
+    #: When the window next opens. None with no window.
+    next_start: str | None
 
 
 @dataclass

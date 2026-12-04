@@ -109,19 +109,58 @@ def scripted(*answers: httpx.Response | Exception) -> tuple[Agental, Script]:
     return client, script
 
 
-def test_a_stop_sends_no_body_and_keep_memory_when_it_is_asked_for() -> None:
+def test_a_stop_sends_no_body_and_refuses_keep_memory_before_sending_anything() -> None:
     agental, script = scripted(
         answer(200, sandbox()),
         answer(200, sandbox(status="stopped", memoryKept=False)),
-        answer(200, sandbox(status="stopped", memoryKept=True)),
     )
     box = agental.sandboxes.get(ID)
     box.stop()
     assert (script.sent[1].method, script.sent[1].url.path, script.sent[1].content) == ("POST", f"/v1/sandboxes/{ID}/stop", b"")
     assert box.info.memory_kept is False
-    box.stop(keep_memory=True)
-    assert script.body(2) == {"keepMemory": True}
-    assert box.info.memory_kept is True
+    with pytest.raises(TypeError):
+        box.stop(keep_memory=True)  # type: ignore[call-arg]
+    assert len(script.sent) == 2
+
+
+def test_pause_and_resume_call_their_own_routes_and_a_pause_answered_202_is_read_until_paused() -> None:
+    operation = {"id": "op_2", "type": "stop", "status": "pending", "sandboxId": ID, "error": None, "createdAt": "2026-12-03T00:00:00.000Z", "updatedAt": "2026-12-03T00:00:00.000Z"}
+    agental, script = scripted(
+        answer(200, sandbox()),
+        answer(202, sandbox(), **{"operation-id": "op_2"}),
+        answer(200, {"operation": operation, "sandbox": sandbox()}),
+        answer(200, sandbox(status="paused", memoryKept=True)),
+        answer(200, sandbox(memoryKept=False)),
+        answer(409, {"error": {"code": "not_paused", "message": "Sandbox is stopped with its disk only, not paused."}}),
+    )
+    box = agental.sandboxes.get(ID)
+    box.pause()
+    assert (script.sent[1].method, script.sent[1].url.path, script.sent[1].content) == ("POST", f"/v1/sandboxes/{ID}/pause", b"")
+    assert (box.info.status, box.info.memory_kept) == ("paused", True)
+    box.resume(max_burst_fee_micros=5000)
+    assert (script.sent[4].method, script.sent[4].url.path) == ("POST", f"/v1/sandboxes/{ID}/resume")
+    assert script.sent[4].headers.get("agental-max-burst-fee") == "5000"
+    assert box.info.status == "running"
+    with pytest.raises(ApiError) as refused:
+        box.resume()
+    assert (refused.value.status, refused.value.code) == (409, "not_paused")
+
+
+def test_a_pause_refused_as_of_a_disk_only_sandbox_whose_memory_could_not_be_kept_answers_the_sandbox() -> None:
+    refused = {"error": {"code": "invalid_state", "message": "Sandbox is stopped with its disk only."}}
+    agental, _ = scripted(
+        answer(200, sandbox()),
+        answer(409, refused),
+        answer(200, sandbox(status="stopped", memoryKept=False, memoryLost="Its memory could not be kept.")),
+        answer(409, refused),
+        answer(200, sandbox(status="stopped", memoryKept=False, memoryLost=None)),
+    )
+    box = agental.sandboxes.get(ID)
+    box.pause()
+    assert box.info.memory_lost == "Its memory could not be kept."
+    with pytest.raises(ApiError) as error:
+        box.pause()
+    assert error.value.code == "invalid_state"
 
 
 def test_a_start_sends_without_memory_when_it_is_asked_for() -> None:
@@ -176,7 +215,7 @@ def test_a_resize_that_restarts_is_sent_once_with_its_burst_cap_and_raises_when_
     assert box.status == "stopped"
 
 
-def test_a_stop_that_keeps_memory_and_is_answered_202_reads_the_sandbox_until_it_has_stopped() -> None:
+def test_a_stop_answered_202_while_a_pause_still_writes_the_memory_reads_the_sandbox_until_it_has_stopped() -> None:
     op = {"id": "op_1", "type": "stop", "status": "pending", "sandboxId": ID, "error": None, "createdAt": "2026-10-13T00:00:00.000Z", "updatedAt": "2026-10-13T00:00:00.000Z"}
     agental, script = scripted(
         answer(200, sandbox()),
@@ -185,7 +224,7 @@ def test_a_stop_that_keeps_memory_and_is_answered_202_reads_the_sandbox_until_it
         answer(200, sandbox(status="stopped", memoryKept=True)),
     )
     box = agental.sandboxes.get(ID)
-    box.stop(keep_memory=True)
+    box.stop()
     assert (box.status, box.info.memory_kept) == ("stopped", True)
     assert [(one.method, one.url.path) for one in script.sent] == [
         ("GET", f"/v1/sandboxes/{ID}"),
@@ -676,6 +715,28 @@ def test_a_sandboxs_sites_are_its_public_routes_not_taken_away_added_from_a_port
         box.remove_site("rte_2")
     assert refused.value.code == "not_found"
     assert len(script.sent) == 7
+
+
+def test_a_site_is_made_private_when_added_or_later_only_for_a_site_of_this_sandbox_by_its_access() -> None:
+    routes = {"routes": [route("rte_1", 3000), route("rte_2", 4000, public=False, url=None)]}
+    agental, script = scripted(
+        answer(200, sandbox()),
+        answer(201, {**route("rte_3", 5173), "access": "organization"}),
+        answer(200, routes),
+        answer(200, {**route("rte_1", 3000), "access": "organization"}),
+        answer(200, routes),
+    )
+    box = agental.sandboxes.get(ID)
+    assert box.add_site(5173, access="organization").access == "organization"
+    assert script.body(1) == {"port": 5173, "title": "port-5173", "public": True, "access": "organization"}
+    assert box.set_site_access("rte_1", "organization").access == "organization"
+    assert (script.sent[3].method, script.sent[3].url.path) == ("PUT", "/v1/host-routes/rte_1/access")
+    assert script.body(3) == {"access": "organization"}
+    count = len(script.sent) + 1
+    with pytest.raises(ApiError) as refused:
+        box.set_site_access("rte_2", "anyone")
+    assert refused.value.code == "not_found"
+    assert len(script.sent) == count
 
 
 def test_a_sites_analytics_are_read_and_switched_only_for_a_site_of_this_sandbox_and_informed_is_sent_only_when_given() -> None:
@@ -1843,6 +1904,24 @@ def test_a_guild_is_made_attached_joined_listed_left_and_handed_over_by_calls_of
     assert script.body(5) == {"sandboxId": "sbx_2"}
 
 
+def test_a_guild_is_planned_with_one_call_that_makes_nothing_and_its_problems_come_back_as_data() -> None:
+    plan = {
+        "ok": False,
+        "problems": [{"field": "templates[0]", "code": "template_not_found", "message": "No template."}],
+        "guild": {
+            "name": "shop", "brief": "", "form": [], "templates": [],
+            "roles": [{"name": "pm", "seats": 1, "onDelete": "keep", "claimMinutes": None, "postsPerMinute": None, "postsTo": None}],
+        },
+    }
+    agental, script = scripted(answer(200, plan))
+    answered = agental.guilds.plan("shop", [{"name": "pm", "seats": 1}], templates=[{"templateName": "writers"}])
+    assert answered.ok is False
+    assert answered.problems[0].code == "template_not_found"
+    assert answered.guild.roles[0].on_delete == "keep"
+    assert [(one.method, one.url.path) for one in script.sent] == [("POST", "/v1/guilds/plan")]
+    assert script.body(0) == {"name": "shop", "roles": [{"name": "pm", "seats": 1}], "templates": [{"templateName": "writers"}]}
+
+
 def test_a_guilds_messages_are_posted_read_confirmed_asked_taken_closed_noted_and_paused_by_calls_of_their_own() -> None:
     message = {
         "id": "gms_1", "seq": 1, "channel": "general", "from": {"kind": "member", "memberId": "gmb_1", "name": "Atlas"}, "to": None, "toRole": "reviewer",
@@ -2472,6 +2551,36 @@ def test_offload_is_read_and_set_and_over_percent_is_sent_only_when_it_is_given(
     assert agental.offload.set(True, over_percent=70).over_percent == 70
     assert script.body(2) == {"enabled": True, "overPercent": 70}
     assert len(script.sent) == 3
+
+
+def test_the_update_window_is_read_set_and_taken_away_and_hours_is_sent_only_when_it_is_given() -> None:
+    window = {"day": "sunday", "hour": 2, "timeZone": "Europe/Berlin", "hours": 4}
+    agental, script = scripted(
+        answer(200, {"window": None, "nextStart": None}),
+        answer(200, {"window": window, "nextStart": "2026-12-06T01:00:00.000Z"}),
+        answer(200, {"window": {**window, "hours": 2}, "nextStart": "2026-12-06T01:00:00.000Z"}),
+        answer(200, {"window": None, "nextStart": None}),
+    )
+
+    assert agental.update_window.get().window is None
+    assert (script.sent[0].method, script.sent[0].url.path) == ("GET", "/v1/update-window")
+
+    set_ = agental.update_window.set("sunday", 2, "Europe/Berlin")
+    assert set_.window is not None and (set_.window.time_zone, set_.window.hours, set_.next_start) == ("Europe/Berlin", 4, "2026-12-06T01:00:00.000Z")
+    assert (script.sent[1].method, script.sent[1].url.path, script.body(1)) == ("PUT", "/v1/update-window", {"window": {"day": "sunday", "hour": 2, "timeZone": "Europe/Berlin"}})
+
+    agental.update_window.set("sunday", 2, "Europe/Berlin", hours=2)
+    assert script.body(2) == {"window": {"day": "sunday", "hour": 2, "timeZone": "Europe/Berlin", "hours": 2}}
+
+    assert agental.update_window.remove().window is None
+    assert script.body(3) == {"window": None}
+
+
+def test_a_server_says_whether_its_agent_waits_for_the_update_window() -> None:
+    agental, _ = scripted(answer(200, server(update={"runs": "0.2.60", "wanted": "0.2.61", "waitingFor": "2026-12-06T01:00:00.000Z", "urgent": False})), answer(200, server()))
+    update = agental.servers.get(SERVER_ID).update
+    assert update is not None and (update.runs, update.wanted, update.waiting_for, update.urgent) == ("0.2.60", "0.2.61", "2026-12-06T01:00:00.000Z", False)
+    assert agental.servers.get(SERVER_ID).update is None
 
 
 def test_the_async_client_reaches_servers_and_offload_as_the_waiting_one_does() -> None:

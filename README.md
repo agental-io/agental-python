@@ -158,7 +158,7 @@ agental.jobs.triggers.delete("report", made.trigger.id)
 ```
 
 - A job is named by its id or its name. `create()` and `update()` take the fields by name, or the API's JSON as `body`, with what is named going over it; in `body`, `"every": None` clears it.
-- When a run finds the sandbox stopped, it starts it, runs, and stops it again when the command ends, keeping its disk: you pay for the minutes it runs. `after="stop_with_memory"` keeps its memory too. `if_stopped="skip"` runs only while it runs.
+- When a run finds the sandbox stopped, it starts it, runs, and stops it again when the command ends, keeping its disk: you pay for the minutes it runs. `after="pause"` pauses it again instead, keeping its memory too. `if_stopped="skip"` runs only while it runs.
 - A sandbox someone started again, sent a command or moved the stop of meanwhile is left running.
 - Every minute at the most: for anything more often, leave the sandbox running and loop inside it. `at` runs it once, at a date and time; with no `every`, `cron` or `at` it runs only when asked.
 - With `at`, `after="delete"` deletes the sandbox once the run's command exits 0, whether the run started it or not; the run says so in `deleted_sandbox`. A run that fails, times out or does not run leaves it, so that it can be looked at. It takes a key that may delete the sandbox.
@@ -198,7 +198,8 @@ sandbox.files.delete("out", recursive=True)
 
 ```python
 sandbox.stop()   # the disk is kept, what was running is not, and it costs 5% of the running price
-sandbox.stop(keep_memory=True)  # or keep its memory too, at 10%: start() puts back every process as it was
+sandbox.pause()  # or keep its memory too, at 10%: resume() puts back every process as it was
+sandbox.resume()
 sandbox.start()  # waits until it is running, also when it has to be brought back from storage
 
 copy = sandbox.fork()  # a new sandbox with the same disk
@@ -226,7 +227,7 @@ sandbox.update(spot=None)  # a standard sandbox, at the list price from now
 
 - `on_reclaim` is what is done when its room is taken back: `"stop"` keeps its disk, never its memory, and it starts again as spot; `"delete"` deletes it.
 - `reclaim_chance`, 0 to 1, is its chance of being stopped in the next minute, worked out every minute while it runs. It is a hint, not a promise: a burst of starts can stop it within seconds. The event `sandbox.reclaim_chance` is sent when it crosses `warn_at`, up or down.
-- It is not counted in the plan's running count. Its starts count toward the free starts, and past them pay a burst fee at the spot price, half a standard start's. A create raises `ApiError` with `spot_capacity_exceeded` when no server in the region has spare room now (try again later), and `spot_needs_top_up` before the account's first payment. It never keeps its memory: `stop(keep_memory=True)` raises `spot_keeps_no_memory`.
+- It is not counted in the plan's running count. Its starts count toward the free starts, and past them pay a burst fee at the spot price, half a standard start's. A create raises `ApiError` with `spot_capacity_exceeded` when no server in the region has spare room now (try again later), and `spot_needs_top_up` before the account's first payment. It never keeps its memory: `pause()` raises `spot_keeps_no_memory`.
 
 ## Regions
 

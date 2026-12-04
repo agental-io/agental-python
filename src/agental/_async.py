@@ -53,6 +53,7 @@ from .models import (
     GuildMessage,
     GuildMessages,
     GuildNotes,
+    GuildPlan,
     GuildRequests,
     GuildTemplate,
     JoinedGuildMember,
@@ -111,6 +112,7 @@ from .models import (
     Member,
     MetricsAtMoment,
     OffloadSetting,
+    UpdateWindowSetting,
     Organization,
     Outbound,
     PlainVariable,
@@ -1342,6 +1344,28 @@ class AsyncGuilds:
             body["form"] = list(form)
         return build(Guild, await self._http.run(_core.one(Call("POST", "/v1/guilds", body=body))))
 
+    async def plan(
+        self,
+        name: str,
+        roles: Sequence[Mapping[str, Any]],
+        *,
+        brief: str | None = None,
+        form: Sequence[Mapping[str, Any]] | None = None,
+        templates: Sequence[Mapping[str, Any]] | None = None,
+    ) -> GuildPlan:
+        """Checks a guild before it is made, and makes nothing: as create takes it, with templates as {"templateId" or "templateName", "roles"?}.
+
+        Answers it as a create would make it, with the defaults filled in, and every problem a create would refuse it for. A key with guild.write.
+        """
+        body: dict[str, Any] = {"name": name, "roles": list(roles)}
+        if brief is not None:
+            body["brief"] = brief
+        if form is not None:
+            body["form"] = list(form)
+        if templates is not None:
+            body["templates"] = list(templates)
+        return build(GuildPlan, await self._http.run(_core.one(Call("POST", "/v1/guilds/plan", body=body, replay=True))))
+
     async def list(self) -> builtins.list[Guild]:
         """The organization's guilds, by name."""
         answer = await self._http.run(_core.one(Call("GET", "/v1/guilds", replay=True)))
@@ -1857,7 +1881,7 @@ class AsyncSandbox:
         *,
         name: str = _UNSET,
         ttl_seconds: int | None = _UNSET,
-        on_timeout: Literal["delete", "stop", "stop_with_memory"] = _UNSET,
+        on_timeout: Literal["delete", "stop", "pause"] = _UNSET,
         tags: list[str] = _UNSET,
         metadata: dict[str, str | None] = _UNSET,
         spot: Spot | None = _UNSET,
@@ -2075,17 +2099,28 @@ class AsyncSandbox:
         async for event in self._http.stream(_core.command_call(f"{self._path}/exec/stream", command, _ms(timeout))):
             yield event
 
-    async def stop(self, *, keep_memory: bool = False, timeout: float = _core.RESTORE_TIMEOUT) -> AsyncSandbox:
+    async def stop(self, *, timeout: float = _core.RESTORE_TIMEOUT) -> AsyncSandbox:
         """
         Stops it. The disk is kept, with everything on it, free for 14 days, then $0.05 a GB a
-        month of what it stores, where that is charged. What was running is not, unless
-        keep_memory: then its memory is kept too, and start() puts back every process as it was. That
-        returns once the memory is written, about a second for every 2 to 3 GiB the sandbox has:
-        past a minute the API says the stop goes on, and it is read until it has stopped, for
-        timeout seconds at most. info.memory_kept says whether it was, and after start(),
-        info.memory_lost why not.
+        month of what it stores, where that is charged. What was running is not: pause() keeps
+        that too. A stop sent while a pause still writes the memory is read until it has stopped,
+        for timeout seconds at most.
         """
-        self._read(await self._http.run(_core.stop(self._path, keep_memory, timeout, self._http.config)))
+        self._read(await self._http.run(_core.stop(self._path, timeout, self._http.config)))
+        return self
+
+    async def pause(self, *, timeout: float = _core.RESTORE_TIMEOUT) -> AsyncSandbox:
+        """
+        Pauses it: it stops with its memory kept as well as its disk, and resume() carries on where
+        it was, every process as it was. It returns once the memory is written, about a second for
+        every 2 to 3 GiB the sandbox has: past a minute the API says the pause goes on, and it is
+        read until it is paused, for timeout seconds at most. Free for 14 days, then $0.05 a GB a
+        month of what it stores, its memory included. Before the account's first top-up it is
+        refused with memory_needs_top_up, and a spot sandbox with spot_keeps_no_memory; where the
+        memory could not be kept after all, it is stopped with its disk only and info.memory_lost
+        says why.
+        """
+        self._read(await self._http.run(_core.stop(self._path, timeout, self._http.config, "pause")))
         return self
 
     async def resize(self, size: str, restart: bool | None = None, *, max_burst_fee_micros: int | None = None) -> AsyncSandbox:
@@ -2141,6 +2176,27 @@ class AsyncSandbox:
         self._read(info)
         return self
 
+    async def resume(
+        self,
+        *,
+        wait: bool = True,
+        timeout: float = _core.RESTORE_TIMEOUT,
+        max_burst_fee_micros: int | None = None,
+        max_burst_wait: float | None = None,
+    ) -> AsyncSandbox:
+        """Resumes it from a pause, and waits until it is running: every process carries on where it was.
+
+        One stopped with its disk only is refused with not_paused: start() starts it. Where its
+        memory could not be put back, it runs from its disk and info.memory_lost says why.
+        max_burst_fee_micros and max_burst_wait are as for start(), and burst_fee_micros says what
+        it paid afterwards.
+        """
+        config = self._http.config
+        steps = _core.burst_waited(lambda: _core.start(self._path, wait, timeout, config, max_burst_fee_micros, False, "resume"), max_burst_wait)
+        info, self.burst_fee_micros = await self._http.run(steps)
+        self._read(info)
+        return self
+
     async def recover(self, *, max_burst_fee_micros: int | None = None) -> AsyncSandbox:
         """Gets a sandbox that is stuck going again.
 
@@ -2186,7 +2242,7 @@ class AsyncSandbox:
         running on, with what it held in memory, under the copy's own address, machine id and
         SSH host key. Its processes still hold this sandbox's environment, its token among them,
         until they end. A running sandbox is paused while its memory is written, about a second
-        for every 2 to 3 GiB; one stopped with keep_memory gives the memory it kept. Only on
+        for every 2 to 3 GiB; a paused one gives the memory it kept. Only on
         Firecracker boxes: elsewhere it raises 501 driver_operation_unavailable, and for a
         stopped sandbox that kept no memory 409 invalid_state. The copy is made in this
         sandbox's organization.
@@ -2223,13 +2279,18 @@ class AsyncSandbox:
         self._read(body["sandbox"])
         return build(Restored, body)
 
-    async def expose(self, port: int, *, title: str | None = None, public: bool = True) -> HostRoute:
+    async def expose(
+        self, port: int, *, title: str | None = None, public: bool = True, access: Literal["anyone", "organization"] | None = None
+    ) -> HostRoute:
         """Gives a port an address.
 
-        With public, the default, anyone can open its url without a key while the sandbox
-        is running. What listens must listen on 0.0.0.0.
+        With public, the default, it has a url while the sandbox is running: anyone can open it, or with access
+        "organization" only your organization's people, signed in to agental, and keys with site.open sent in
+        X-Agental-Key. What listens must listen on 0.0.0.0.
         """
-        body = {"port": port, "title": title or f"port-{port}", "public": public}
+        body: dict[str, object] = {"port": port, "title": title or f"port-{port}", "public": public}
+        if access is not None:
+            body["access"] = access
         return build(HostRoute, await self._http.run(_core.one(Call("POST", f"{self._path}/host", body=body))))
 
     async def routes(self) -> list[HostRoute]:
@@ -2242,9 +2303,20 @@ class AsyncSandbox:
         """Its sites: its ports with a public url, oldest first, without those reached only through the API or taken away."""
         return [route for route in await self.routes() if route.public and not route.hidden]
 
-    async def add_site(self, port: int, *, title: str | None = None) -> HostRoute:
-        """Gives a port a public url that anyone can open while the sandbox runs. What listens must listen on 0.0.0.0."""
-        return await self.expose(port, title=title, public=True)
+    async def add_site(self, port: int, *, title: str | None = None, access: Literal["anyone", "organization"] | None = None) -> HostRoute:
+        """Gives a port a url while the sandbox runs: anyone can open it, or with access "organization" only your
+        organization's people, signed in, and keys with site.open. What listens must listen on 0.0.0.0."""
+        return await self.expose(port, title=title, public=True, access=access)
+
+    async def set_site_access(self, site_id: str, access: Literal["anyone", "organization"]) -> HostRoute:
+        """Sets who may open a site, for every address of its port: anyone with the link, or only your organization's
+        people and keys with site.open. Made private, what was open through it is cut; made public, its sign-ins end.
+
+        Only one of this sandbox's sites: any other id is refused as not_found before anything changes.
+        """
+        await self._require_site(site_id)
+        body = {"access": access}
+        return build(HostRoute, await self._http.run(_core.one(Call("PUT", f"/v1/host-routes/{quote(site_id, safe='')}/access", body=body, replay=True))))
 
     async def remove_site(self, site_id: str) -> HostRoute:
         """Takes a site away for good: its url stops working now, and adding the port again gives a new one.
@@ -2306,7 +2378,7 @@ class AsyncSandboxes:
         snapshot_id: str | None = None,
         image: str | None = _UNSET,
         ttl_seconds: int | None = _UNSET,
-        on_timeout: Literal["delete", "stop", "stop_with_memory"] | None = None,
+        on_timeout: Literal["delete", "stop", "pause"] | None = None,
         allow: list[str] | None = None,
         egress: Egress | None = None,
         tailnet: Tailnet | None = _UNSET,
@@ -2334,8 +2406,8 @@ class AsyncSandboxes:
         template's start says, and where that says none, the deployment's default; None is
         the deployment's default whatever the template says. on_timeout is what that time
         limit does when it runs out: "delete" (the default) deletes the sandbox with its disk,
-        "stop" stops it and keeps its disk, "stop_with_memory" keeps its memory too, so its
-        next start carries on where it was (after the account's first top-up: before it,
+        "stop" stops it and keeps its disk, "pause" keeps its memory too, so resume()
+        carries on where it was (after the account's first top-up: before it,
         memory_needs_top_up). Over max_ttl_seconds of policy()
         it is refused with ttl_too_long. allow is the addresses it may reach on top of its
         template's outbound rule, from its first boot: the rule itself is the template's, set
@@ -2779,7 +2851,7 @@ class AsyncJobs:
         ("2026-11-04T09:00:00Z"), or none of them, for a job that runs only when asked. timeout is
         how long a run may take, in seconds, up to six hours: 600 unless it says. One that may start
         the sandbox needs a key that may start and stop it; if_stopped="skip" runs only while it runs.
-        after is stop, stop_with_memory, or delete, with at only: the sandbox is deleted once the run's
+        after is stop, pause, or delete, with at only: the sandbox is deleted once the run's
         command exits 0, and a run that fails leaves it, to be looked at.
 
         retries, 0 to 5 and 0 unless it says, tries a run that failed or ran out of time again,
@@ -3571,6 +3643,33 @@ class AsyncOffload:
         return build(OffloadSetting, await self._http.run(_core.one(Call("PUT", "/v1/offload", body=body, replay=True))))
 
 
+class AsyncUpdateWindow:
+    """When the organization's own servers take a new agent: inside a weekly window, or at once with none. Only an owner or an admin of the organization reads or sets it."""
+
+    def __init__(self, http: _Http) -> None:
+        self._http = http
+
+    async def get(self) -> UpdateWindowSetting:
+        """The window, and when it next opens."""
+        return build(UpdateWindowSetting, await self._http.run(_core.one(Call("GET", "/v1/update-window", replay=True))))
+
+    async def set(self, day: str, hour: int, time_zone: str, *, hours: int | None = None) -> UpdateWindowSetting:
+        """Sets the window: from hour (0 to 23, on the clock of time_zone, an IANA zone) on day (monday to sunday), for hours (1 to 12, 4 left out).
+
+        The servers take a new agent only inside it; one below a security release agental marked
+        takes the current agent at once, outside it too. Setting one needs an Enterprise contract in force (enterprise_required). A time zone
+        that is not one is refused with invalid_request.
+        """
+        window: dict[str, Any] = {"day": day, "hour": hour, "timeZone": time_zone}
+        if hours is not None:
+            window["hours"] = hours
+        return build(UpdateWindowSetting, await self._http.run(_core.one(Call("PUT", "/v1/update-window", body={"window": window}, replay=True))))
+
+    async def remove(self) -> UpdateWindowSetting:
+        """Takes the window away: the servers take a new agent at once."""
+        return build(UpdateWindowSetting, await self._http.run(_core.one(Call("PUT", "/v1/update-window", body={"window": None}, replay=True))))
+
+
 def _utc(when: str | datetime | None) -> str | None:
     """A moment as an API that takes only UTC, written with a Z, reads it: a server's readings do. A datetime without a time zone is taken as UTC."""
     if not isinstance(when, datetime):
@@ -3776,6 +3875,7 @@ class AsyncAgental:
         self.servers = AsyncServers(self._http)
         #: Whether new sandboxes go to agental's servers when the organization's own are busy.
         self.offload = AsyncOffload(self._http)
+        self.update_window = AsyncUpdateWindow(self._http)
 
     async def job_runs(self, *, limit: int | None = None, job: str | None = None, outcome: str | None = None) -> list[JobRun]:
         """The organization's job runs, the latest first: 100 unless limit says, at most 500; with job, by its id or name, only its; with outcome, only those that ended so, or are running."""
