@@ -9,7 +9,8 @@ import typing
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypeVar
 
-Size = Literal["tiny", "small", "medium", "large", "xlarge"]
+#: A size's name: tiny, small, medium, large or xlarge, or one of your organization's own (sizes() lists them).
+Size = str
 #: What a sandbox may reach outside itself: everything, nothing, or only the addresses it is given.
 Outbound = Literal["open", "blocked", "allowlist"]
 #: Something an API key may do, or "*" for everything, now and later. guild.as-person is held only by an app a person
@@ -844,6 +845,15 @@ class SecretRefusal:
 
 
 @dataclass
+class SecretAlias:
+    """A template or sandbox that uses one of the account's secrets under a variable of another name."""
+
+    kind: str
+    id: str
+    variable: str
+
+
+@dataclass
 class AccountSecret:
     """One of the account's secrets, as the API keeps it: never its value, which it cannot read."""
 
@@ -857,6 +867,8 @@ class AccountSecret:
     refused: list[SecretRefusal]
     created_at: str
     updated_at: str
+    #: Those of used_by that use it under a variable of another name, and that variable. None from an API before it.
+    used_as: list[SecretAlias] | None = None
 
 
 @dataclass
@@ -1818,10 +1830,23 @@ class Restored:
 
 @dataclass
 class SizeInfo:
+    """One size: one of the five, or one of your organization's own, whose fields after disk_gb are set only for its own."""
+
     name: str
     vcpu: int
     memory_mb: int
     disk_gb: int
+    #: True for one of your organization's own sizes; None for the five.
+    custom: bool | None = None
+    #: Where one of your own runs: own (your organization's servers), agental (agental's) or both.
+    where: Literal["own", "agental", "both"] | None = None
+    #: What one counts for on the running count: its memory over 2 GiB, or its vCPUs where they are more.
+    units: int | None = None
+    #: Its price an hour on agental's servers, in millionths of a dollar; spot is half. None where it runs only on your own servers, where it is free.
+    price_micros_per_hour: int | None = None
+    #: When it was retired: nothing new takes it from then, and what was made with it keeps it.
+    retired_at: str | None = None
+    created_at: str | None = None
 
 
 @dataclass
@@ -3775,6 +3800,72 @@ class OffloadSetting:
     enabled: bool
     #: How used a server of the organization's may be, in memory, CPU or disk, and still take a new sandbox while offload is on.
     over_percent: int
+    #: When it was last turned on or off or its line moved, or None where it never was (or was last changed before this was kept).
+    changed_at: str | None = None
+    #: The member who changed it then, as their user id, or None for a key that belongs to no account.
+    changed_by: str | None = None
+    #: The API key it was changed with, or None where a person signed in changed it.
+    changed_by_key: str | None = None
+
+
+@dataclass
+class OffloadSentSandbox:
+    """One sandbox offload made on agental's servers because the organization's own were busy."""
+
+    sandbox_id: str
+    #: Its name when it was made.
+    name: str
+    size: str
+    #: The hosted region it was made in.
+    region: str
+    #: The line every server of the organization's own was at or over.
+    over_percent: int
+    #: When it was made there.
+    sent_at: str
+
+
+@dataclass
+class OffloadLoadPoint:
+    """The fleet's load at the busiest minute of a point, None where no server was read in it."""
+
+    from_: str
+    load_percent: float | None
+    minutes_read: int
+
+
+@dataclass
+class OffloadLineCrossings:
+    """How often, and how long, the organization's servers together were at or over one line."""
+
+    over_percent: int
+    #: Each run of minutes at or over it counts once.
+    crossings: int
+    minutes_over: int
+
+
+@dataclass
+class OffloadLoad:
+    """How busy the organization's own servers were together, as offload reads them, and how often each line was crossed."""
+
+    since: str
+    until: str
+    every_minutes: int
+    #: How many servers there are now: the readings of each are counted.
+    servers: int
+    points: list[OffloadLoadPoint]
+    lines: list[OffloadLineCrossings]
+    #: How it was worked out, and what it leaves out.
+    method: str
+
+
+@dataclass
+class OffloadSent:
+    """The sandboxes offload sent to agental's servers since a time, newest first."""
+
+    since: str
+    #: How many it sent since then, whether or not all are listed.
+    count: int
+    sent: list[OffloadSentSandbox]
 
 
 @dataclass

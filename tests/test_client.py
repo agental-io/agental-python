@@ -2593,6 +2593,45 @@ def test_offload_is_read_and_set_and_over_percent_is_sent_only_when_it_is_given(
     assert len(script.sent) == 3
 
 
+def test_offload_says_who_changed_it_and_lists_what_it_sent_since_a_time() -> None:
+    one = {"sandboxId": "sbx_one", "name": "build-1", "size": "small", "region": "eu", "overPercent": 80, "sentAt": "2026-12-02T10:00:00.000Z"}
+    agental, script = scripted(
+        answer(200, {"enabled": True, "overPercent": 80, "changedAt": "2026-11-18T09:12:00.000Z", "changedBy": "usr_ian", "changedByKey": None}),
+        answer(200, {"since": "2026-11-27T00:00:00.000Z", "count": 3, "sent": [one]}),
+        answer(200, {"since": "2026-11-01T00:00:00.000Z", "count": 0, "sent": []}),
+    )
+
+    setting = agental.offload.get()
+    assert (setting.changed_at, setting.changed_by, setting.changed_by_key) == ("2026-11-18T09:12:00.000Z", "usr_ian", None)
+
+    sent = agental.offload.sent()
+    assert (sent.count, sent.sent[0].sandbox_id, sent.sent[0].over_percent) == (3, "sbx_one", 80)
+    assert (script.sent[1].method, script.sent[1].url.path, dict(script.sent[1].url.params)) == ("GET", "/v1/offload/sent", {})
+
+    agental.offload.sent(since="2026-11-01T00:00:00Z", limit=10)
+    assert dict(script.sent[2].url.params) == {"since": "2026-11-01T00:00:00Z", "limit": "10"}
+
+
+def test_offload_load_is_asked_over_a_time_with_the_lines_as_one_list() -> None:
+    body = {
+        "since": "2026-11-27T00:00:00.000Z",
+        "until": "2026-12-04T00:00:00.000Z",
+        "everyMinutes": 15,
+        "servers": 1,
+        "points": [{"from": "2026-11-27T00:00:00.000Z", "loadPercent": 87.5, "minutesRead": 15}],
+        "lines": [{"overPercent": 80, "crossings": 2, "minutesOver": 40}],
+        "method": "How.",
+    }
+    agental, script = scripted(answer(200, body), answer(200, body))
+
+    load = agental.offload.load()
+    assert (load.points[0].from_, load.points[0].load_percent, load.lines[0].crossings) == ("2026-11-27T00:00:00.000Z", 87.5, 2)
+    assert (script.sent[0].url.path, dict(script.sent[0].url.params)) == ("/v1/offload/load", {})
+
+    agental.offload.load(every_minutes=60, lines=[70, 80])
+    assert dict(script.sent[1].url.params) == {"everyMinutes": "60", "lines": "70,80"}
+
+
 def test_the_update_window_is_read_set_and_taken_away_and_hours_is_sent_only_when_it_is_given() -> None:
     window = {"day": "sunday", "hour": 2, "timeZone": "Europe/Berlin", "hours": 4}
     agental, script = scripted(
@@ -3589,3 +3628,30 @@ def test_the_organizations_ssh_keys_are_listed_let_in_moved_between_templates_an
     assert (script.sent[4].method, script.body(4)) == ("PUT", {"templates": ["tpl_1", "tpl_2"]})
     assert agental.ssh_keys.remove("key_0") == []
     assert (script.sent[5].method, script.sent[5].url.path) == ("DELETE", "/v1/ssh-keys/key_0")
+
+
+def test_an_organizations_own_size_is_made_listed_and_retired_by_its_name() -> None:
+    made = {"name": "build-64", "vcpu": 16, "memoryMb": 65536, "diskGb": 200, "custom": True, "where": "agental", "units": 32, "priceMicrosPerHour": 324000, "retiredAt": None, "createdAt": "2026-12-04T00:00:00Z"}
+    catalog = {"region": "eu", "regions": ["eu"], "used": 0, "vmIsolation": True, "sizes": [{"name": "small", "vcpu": 2, "memoryMb": 4096, "diskGb": 40}, made]}
+    agental, script = scripted(answer(201, made), answer(200, catalog), answer(200, {**made, "retiredAt": "2026-12-05T00:00:00Z"}))
+
+    size = agental.create_size("build-64", vcpus=16, memory_gb=64, disk_gb=200, where="agental")
+    assert (script.sent[0].method, str(script.sent[0].url)) == ("POST", "https://api.test/v1/sizes")
+    assert script.body(0) == {"name": "build-64", "vcpus": 16, "memoryGb": 64, "diskGb": 200, "where": "agental"}
+    assert (size.custom, size.units, size.price_micros_per_hour) == (True, 32, 324000)
+
+    small, own = agental.sizes().sizes
+    assert (small.name, small.custom) == ("small", None)
+    assert (own.name, own.where) == ("build-64", "agental")
+
+    retired = agental.retire_size("build-64")
+    assert (script.sent[2].method, str(script.sent[2].url)) == ("DELETE", "https://api.test/v1/sizes/build-64")
+    assert retired.retired_at == "2026-12-05T00:00:00Z"
+
+
+def test_a_size_made_is_not_sent_again_after_a_failing_host() -> None:
+    # A second try after a lost answer would be refused as size_name_taken, so a made size is asked once.
+    agental, script = scripted(refusal(500, "host_error"))
+    with pytest.raises(ApiError, match="host_error"):
+        agental.create_size("build-64", vcpus=16, memory_gb=64, disk_gb=200)
+    assert len(script.sent) == 1

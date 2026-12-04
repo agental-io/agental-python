@@ -117,6 +117,8 @@ from .models import (
     Member,
     MetricsAtMoment,
     OffloadSetting,
+    OffloadSent,
+    OffloadLoad,
     UpdateWindowSetting,
     Organization,
     Outbound,
@@ -146,6 +148,7 @@ from .models import (
     OwnKeyLost,
     ServerToJoin,
     Size,
+    SizeInfo,
     Snapshot,
     SshKey,
     SshState,
@@ -1125,11 +1128,14 @@ class Secrets:
     def delete(self, name: str) -> None:
         self._http.run(_core.one(Call("DELETE", self._variable(name))))
 
-    def use(self, name: str) -> AccountSecret:
+    def use(self, name: str, *, as_: str | None = None) -> AccountSecret:
         """Uses one of the account's secrets (Agental.secrets.set): its commands see a stand-in
-        under the secret's name, and the proxy on its server puts the value in on HTTPS requests
-        to its hosts. Refused with name_taken where a variable of its own has the name."""
-        return build(AccountSecret, self._http.run(_core.one(Call("PUT", f"{self._path}/{quote(name, safe='')}", replay=True))))
+        under the secret's name, or under as_, and the proxy on its server puts the value in on
+        HTTPS requests to its hosts. With as_, two templates can each give their sandboxes a
+        GH_TOKEN, each from a secret of its own. Refused with name_taken where a variable of its
+        own, or another secret, has the name, and with agent_choice for a coding agent's sign-in or key."""
+        body = None if as_ is None else {"as": as_}
+        return build(AccountSecret, self._http.run(_core.one(Call("PUT", f"{self._path}/{quote(name, safe='')}", body=body, replay=True))))
 
     def unuse(self, name: str) -> None:
         """Stops using one of the account's secrets. The secret is kept."""
@@ -2447,7 +2453,7 @@ class Sandbox:
         return self
 
     def resize(self, size: str, restart: bool | None = None, *, max_burst_fee_micros: int | None = None) -> Sandbox:
-        """Gives it a larger size: tiny, small, medium, large or xlarge, with more vCPUs, memory and disk, and its files in place.
+        """Gives it a larger size: tiny, small, medium, large or xlarge, or one of your organization's own, with more vCPUs, memory and disk, and its files in place.
 
         A stopped sandbox takes it at once, and its next start boots it at it. A running one
         keeps running at its size, and the new one waits as pending_size for its next start,
@@ -4015,6 +4021,34 @@ class Offload:
             body["overPercent"] = over_percent
         return build(OffloadSetting, self._http.run(_core.one(Call("PUT", "/v1/offload", body=body, replay=True))))
 
+    def sent(self, *, since: str | datetime | None = None, limit: int | None = None) -> OffloadSent:
+        """The sandboxes offload made on agental's servers because the organization's own were busy, newest first.
+
+        Each with when, its size and the line in force; count is how many in all. since is 7 days
+        ago unless given: a datetime without a time zone is taken as UTC, a string is sent as it
+        is and has to be in UTC. limit is 1 to 500, 100 left out.
+        """
+        query = {key: value for key, value in {"since": _utc(since), "limit": None if limit is None else str(limit)}.items() if value is not None}
+        return build(OffloadSent, self._http.run(_core.one(Call("GET", "/v1/offload/sent", query=query or None, replay=True))))
+
+    def load(
+        self,
+        *,
+        since: str | datetime | None = None,
+        until: str | datetime | None = None,
+        every_minutes: Literal[1, 5, 15, 60] | None = None,
+        lines: list[int] | None = None,
+    ) -> OffloadLoad:
+        """How busy the organization's own servers were together, as offload reads them, from the readings kept 15 days.
+
+        The fleet's load in points, and for each line how many times and minutes it was at or
+        over it; method says how it is worked out. until is now and since 7 days before it unless
+        given. lines left out are 70 to 90 by 5 and the line offload is set to.
+        """
+        asked = {"since": _utc(since), "until": _utc(until), "everyMinutes": None if every_minutes is None else str(every_minutes), "lines": None if lines is None else ",".join(str(line) for line in lines)}
+        query = {key: value for key, value in asked.items() if value is not None}
+        return build(OffloadLoad, self._http.run(_core.one(Call("GET", "/v1/offload/load", query=query or None, replay=True))))
+
 
 class UpdateWindow:
     """When the organization's own servers take a new agent: inside a weekly window, or at once with none. Only an owner or an admin of the organization reads or sets it."""
@@ -4281,6 +4315,25 @@ class Agental:
     def sizes(self) -> Catalog:
         """The sizes on offer, the regions, and how many of your sandboxes are creating, running or stopped."""
         return build(Catalog, self._http.run(_core.one(Call("GET", "/v1/sizes", replay=True))))
+
+    def create_size(self, name: str, *, vcpus: int, memory_gb: int, disk_gb: int, where: Literal["own", "agental", "both"] | None = None) -> SizeInfo:
+        """Makes a size of your organization's own, used by its name wherever a size is asked. On an Enterprise contract, by an owner or an admin.
+
+        memory_gb is whole GiB, disk_gb at least 20. where left out is both when your organization has a server of its own, agental's otherwise.
+        A size never changes: a different shape is a new size, under a new name.
+        """
+        body: dict[str, Any] = {"name": name, "vcpus": vcpus, "memoryGb": memory_gb, "diskGb": disk_gb}
+        if where is not None:
+            body["where"] = where
+        # Not replayed: a second try after a lost answer would be refused as size_name_taken.
+        return build(SizeInfo, self._http.run(_core.one(Call("POST", "/v1/sizes", body=body))))
+
+    def retire_size(self, name: str) -> SizeInfo:
+        """Retires one of your organization's sizes: nothing new takes it from now, and what was made with it keeps it. Its name stays taken.
+
+        Refused as size_in_use while a template or a job makes sandboxes of it.
+        """
+        return build(SizeInfo, self._http.run(_core.one(Call("DELETE", f"/v1/sizes/{quote(name, safe='')}", replay=True))))
 
     def policy(self) -> Policy:
         """What applies to every account here: how many sandboxes, how long one runs, whether ports get public addresses."""

@@ -83,8 +83,14 @@ def resolved(schema: dict[str, Any], schemas: dict[str, Any]) -> dict[str, Any]:
         elif "allOf" in schema:
             schema = schema["allOf"][0]
         else:
-            # One thing or null: the thing is what a model is held against.
-            schema = next(each for each in schema["anyOf"] if each.get("type") != "null")
+            things = [resolved(each, schemas) for each in schema["anyOf"] if each.get("type") != "null"]
+            if len(things) == 1 or not all("properties" in each for each in things):
+                # One thing or null, or a value of one of several types: the first is what a model is held against.
+                schema = things[0]
+            else:
+                # One of several shapes, as a size is one of the five or one of an organization's own: one model holds
+                # every field of each.
+                schema = {"properties": {name: part for each in things for name, part in each["properties"].items()}}
     return schema
 
 
