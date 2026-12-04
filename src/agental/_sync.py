@@ -8,14 +8,15 @@ import builtins
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import uuid
 from collections.abc import Generator, Iterator, Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from types import TracebackType
-from typing import Any, Literal, overload
-from urllib.parse import quote
+from typing import Any, Literal, NoReturn, overload
+from urllib.parse import quote, urlsplit
 
 import httpx
 from websockets.sync.client import ClientConnection
@@ -46,6 +47,9 @@ from .models import (
     Tailnet,
     TailscaleIntegration,
     TemplateTailnet,
+    Connection,
+    ConnectionApp,
+    ConnectionApps,
     Guild,
     GuildChannel,
     GuildMailList,
@@ -1376,6 +1380,255 @@ class Tailscale:
         self._http.run(_core.one(Call("DELETE", "/v1/integrations/tailscale")))
 
 
+class Connections:
+    """The account's connections (docs/connections.md): accounts at other services, as GitHub, that
+    its sandboxes act in without ever holding the token. A person approves a sign-in on the service's
+    own page, through the one-time link connect() answers; the token is then kept sealed, renewed by
+    agental's servers, and put in by a sandbox's proxy only on requests to the service's hosts. A
+    sandbox uses one when its template or its create names it (sandboxes.create(connections=...)),
+    and one of your users' only when it is made for that user (user=..., user_connections=...).
+
+    Nothing here ever reads a token. They take a key that reaches the whole account.
+    """
+
+    def __init__(self, http: _Http, roots: Sequence[str] = sealed.ROOT_PUBLIC_KEYS) -> None:
+        self._http = http
+        #: The OAuth apps of yours that connections sign in through, each secret sealed here before it is sent.
+        self.apps = ConnectionAppsApi(http, roots)
+
+    def _path(self, connection_id: str) -> str:
+        return f"/v1/connections/{quote(connection_id, safe='')}"
+
+    def list(self, *, user: str | None = None) -> builtins.list[Connection]:
+        """The account's own connections, or with user, that user's alone."""
+        body = self._http.run(_core.one(Call("GET", "/v1/connections", query={"user": user}, replay=True)))
+        return [build(Connection, each) for each in body["connections"]]
+
+    def connect(
+        self,
+        name: str,
+        *,
+        service: str | None = None,
+        app: str | None = None,
+        scopes: Sequence[str] | None = None,
+        user: str | None = None,
+        return_url: str | None = None,
+    ) -> Connection:
+        """Begins a connection's sign-in: a new connection, or one of the same name signed in again.
+
+        name is the variable its sandboxes read the token from, as "GITHUB_TOKEN". Give service, a
+        service agental signs in to through its own app ("github"), or app, one of yours kept with
+        apps.put(). With user, it is that user's connection: send them the link yourself, and
+        return_url, one of the app's return_urls, is where their browser goes once the service sent
+        it back. Open the answer's sign_in.url in the browser where the person approves it, within
+        30 minutes: it works once, and only that browser can finish it. Then wait_until_connected().
+        """
+        if (service is None) == (app is None):
+            raise AgentalError("Give service, for agental's own app, or app, for one of yours: one of them.")
+        body: dict[str, Any] = {"name": name}
+        if service is not None:
+            body["service"] = service
+        if app is not None:
+            body["app"] = app
+        if scopes is not None:
+            body["scopes"] = list(scopes)
+        if user is not None:
+            body["user"] = user
+        if return_url is not None:
+            body["returnUrl"] = return_url
+        # Not sent again by itself: a second POST begins another sign-in, and the first link stops working.
+        return build(Connection, self._http.run(_core.one(Call("POST", "/v1/connections", body=body))))
+
+    def get(self, connection_id: str) -> Connection:
+        """One connection. A sign-in under way is asked after on its server first. Its sign_in.url is None here: only connect() answers the link."""
+        return build(Connection, self._http.run(_core.one(Call("GET", self._path(connection_id), replay=True))))
+
+    def wait_until_connected(self, connection_id: str, *, interval: float = 3.0, timeout: float = 1800.0) -> Connection:
+        """Asks after a connection until its sign-in is no longer under way, or timeout seconds pass
+        (30 minutes, as long as a link works), and answers it as it is then: signed_in, or why not."""
+        # Each ask asks the sign-in's server: no faster than once a second.
+        pause = max(interval, 1.0) if math.isfinite(interval) else 3.0
+        until = datetime.now(timezone.utc).timestamp() + timeout
+        while True:
+            now = self.get(connection_id)
+            left = until - datetime.now(timezone.utc).timestamp()
+            if now.state != "signing_in" or left <= 0:
+                return now
+            time.sleep(min(pause, left))
+
+    def remove(self, connection_id: str) -> None:
+        """Deletes a connection here: its token and refresh token, and for the account's own, its
+        secret, taken off every template and sandbox that used it. It is not ended at the service: end it there too."""
+        self._http.run(_core.one(Call("DELETE", self._path(connection_id))))
+
+    def remove_user(self, user: str) -> int:
+        """Deletes all of one of your users' connections, as remove() does each: for a user who leaves your product. Gives how many."""
+        body = self._http.run(_core.one(Call("DELETE", "/v1/connections", query={"user": user})))
+        return int(body["removed"])
+
+
+class ConnectionAppsApi:
+    """The OAuth apps of yours that connections sign in through."""
+
+    def __init__(self, http: _Http, roots: Sequence[str]) -> None:
+        self._http = http
+        self._roots = roots
+
+    def _path(self, name: str) -> str:
+        return f"/v1/connections/apps/{quote(name, safe='')}"
+
+    def list(self) -> ConnectionApps:
+        """The apps, never what they hold, and the address to register each with at its service as its redirect (callback)."""
+        return build(ConnectionApps, self._http.run(_core.one(Call("GET", "/v1/connections/apps", replay=True))))
+
+    def put(
+        self,
+        name: str,
+        *,
+        client_id: str,
+        client_secret: str,
+        authorize_url: str,
+        token_url: str,
+        hosts: Sequence[str],
+        client_auth: Literal["basic", "post"] | None = None,
+        authorize_params: Mapping[str, str] | None = None,
+        return_urls: Sequence[str] | None = None,
+    ) -> ConnectionApp:
+        """Keeps an app, in place of one of the same name.
+
+        Its id, secret and service (authorize_url and token_url, https; hosts, where its token may be
+        sent from a sandbox; client_auth, "basic" for a service that takes the id and secret as a
+        Basic credential, "post" in the body; authorize_params for the service's page) are sealed
+        here, for agental's servers alone, as the app's name and for the purpose connection-app, to
+        the token host: a server opens it only to sign in or renew there. The plain secret is never
+        sent. return_urls are where your users' browsers may be sent on to (https, or http on
+        localhost, at most 20); left out, the ones it had are kept. Register the app at its service
+        with list().return_url first. A service agental lists, or signs subscriptions in to, cannot
+        be an app of yours: its addresses are refused once a sign-in begins (409 app_refused), and
+        connect(service=...) signs in to a listed one, as "github".
+        """
+        value, token_host = connection_app_value(
+            client_id=client_id,
+            client_secret=client_secret,
+            authorize_url=authorize_url,
+            token_url=token_url,
+            hosts=hosts,
+            client_auth=client_auth,
+            authorize_params=authorize_params,
+        )
+        # One envelope, as the API keeps one: during a change of key, agental's servers seal the
+        # apps sealed to the old key again to the new.
+        envelopes = _seal_for_account(self._http, self._roots, name, value, [token_host], "connection-app")
+        body: dict[str, Any] = {"sealed": envelopes[0]}
+        if return_urls is not None:
+            body["returnUrls"] = list(return_urls)
+        return build(ConnectionApp, self._http.run(_core.one(Call("PUT", self._path(name), body=body, replay=True))))
+
+    def remove(self, name: str) -> None:
+        """Deletes an app no connection signs in through; one in use is refused with 409 app_in_use."""
+        self._http.run(_core.one(Call("DELETE", self._path(name))))
+
+
+# As the box takes an app's value (deploy/box/hidden-proxy/connect.go serviceOf, defined, publicHTTPS):
+# checked here, since the API cannot open it, and an app the box refuses is only found out when a sign-in begins.
+_CLIENT_ID = re.compile(r"[\x21-\x7E]{1,256}")
+_APP_HOST = re.compile(r"(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+_APP_PATH = re.compile(r"(/[A-Za-z0-9._~-]+)*/?")
+_APP_PARAM = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_APP_SCOPE = re.compile(r"[\x21\x23-\x5B\x5D-\x7E]{1,256}")
+_APP_OWN_PARAMS = ("response_type", "client_id", "client_secret", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method")
+
+
+def connection_app_value(
+    *,
+    client_id: str,
+    client_secret: str,
+    authorize_url: str,
+    token_url: str,
+    hosts: Sequence[str],
+    client_auth: str | None = None,
+    authorize_params: Mapping[str, str] | None = None,
+) -> tuple[str, str]:
+    """What an app's envelope holds, as the box reads it (connect.go connectApp), and the token host
+    it is sealed for: the only host the box sends the secret to. Raises AgentalError, before anything
+    is sealed or sent, for what the box would refuse once a sign-in begins."""
+    if not isinstance(client_id, str) or not _CLIENT_ID.fullmatch(client_id):
+        _refuse_app("A client id is one word of printable characters, at most 256")
+    if not isinstance(client_secret, str):
+        _refuse_app("A client secret is text")
+    try:
+        # The box counts bytes.
+        secret_bytes = len(client_secret.encode())
+    except UnicodeEncodeError:
+        # From None: the encoding error holds the secret itself.
+        raise AgentalError("A client secret holds a broken character (a lone surrogate). Nothing was sent.") from None
+    if not 8 <= secret_bytes <= 4096:
+        _refuse_app("A client secret is 8 to 4096 bytes")
+    token = _service_address(token_url, "token_url")
+    authorize = _service_address(authorize_url, "authorize_url")
+    # As the box matches them: a host sealed as "API.example.com" would never match.
+    # ASCII first: str.lower() folds some other letters into ASCII ones, as the Kelvin sign into k.
+    plain_hosts = all(isinstance(host, str) and host.isascii() for host in hosts)
+    kept_hosts = list(dict.fromkeys(host.strip().lower() for host in hosts)) if plain_hosts else []
+    if not 1 <= len(kept_hosts) <= 16 or not all(_APP_HOST.fullmatch(host) for host in kept_hosts):
+        _refuse_app("hosts names 1 to 16 hosts its token may be sent to, each a name as api.example.com or *.example.com")
+    if client_auth is not None and client_auth not in ("basic", "post"):
+        _refuse_app('client_auth is "basic" or "post"')
+    params = dict(authorize_params or {})
+    if len(params) > 8 or not all(
+        isinstance(key, str) and _APP_PARAM.fullmatch(key) and key not in _APP_OWN_PARAMS and isinstance(value, str) and _APP_SCOPE.fullmatch(value)
+        for key, value in params.items()
+    ):
+        _refuse_app(
+            f"authorize_params holds at most 8, each named in lowercase letters, digits and _, none of {', '.join(_APP_OWN_PARAMS)}, "
+            "with a value of printable characters and no space, quote or backslash"
+        )
+    service: dict[str, Any] = {"authorizeUrl": authorize[0], "tokenUrl": token[0], "hosts": kept_hosts}
+    if client_auth is not None:
+        service["clientAuth"] = client_auth
+    if authorize_params is not None:
+        service["authorizeParams"] = params
+    value = json.dumps({"clientId": client_id, "clientSecret": client_secret, "service": service}, separators=(",", ":"))
+    return value, token[1]
+
+
+def _service_address(raw: str, field: str) -> tuple[str, str]:
+    """A service's address as the box takes one (connect.go publicHTTPS): https to a named host on
+    the usual port, with no user, query or fragment, and a path written plainly. Gives it with its
+    host in lower case, as the box matches it, and the host."""
+    # ASCII with no space or control character: urlsplit drops some of those, and lower() folds
+    # some other letters into ASCII ones, so what was typed would not be what is sealed.
+    if not isinstance(raw, str) or not re.fullmatch(r"[\x21-\x7E]+", raw):
+        _refuse_app(f"{field} is https to a named host, on the usual port, with no user, query or fragment, and a plain path")
+    try:
+        parts = urlsplit(raw)
+        port = parts.port
+    except ValueError:
+        _refuse_app(f"{field} is not an address")
+    host = parts.hostname or ""
+    plain = (
+        len(raw) <= 512
+        and parts.scheme.lower() == "https"
+        and parts.username is None
+        and parts.password is None
+        and "?" not in raw
+        and "#" not in raw
+        and port in (None, 443)
+        and not re.fullmatch(r"[0-9.]+", host)
+        and _APP_HOST.fullmatch(host) is not None
+        and not host.startswith("*.")
+        and _APP_PATH.fullmatch(parts.path) is not None
+        and re.search(r"(^|/)\.\.?(/|$)", parts.path) is None
+    )
+    if not plain:
+        _refuse_app(f"{field} is https to a named host, on the usual port, with no user, query or fragment, and a plain path")
+    return f"https://{host}{parts.path}", host
+
+
+def _refuse_app(why: str) -> NoReturn:
+    raise AgentalError(f"{why}. Nothing was sent.")
+
+
 class Guilds:
     """Guilds (docs/guilds.md): places where agents, in sandboxes or outside them, work together under identities of the
     guild's own design.
@@ -2453,6 +2706,9 @@ class Sandboxes:
         egress: Egress | None = None,
         tailnet: Tailnet | None = _UNSET,
         guilds: Sequence[Mapping[str, Any]] | None = None,
+        connections: Sequence[str] | None = None,
+        user: str | None = None,
+        user_connections: Sequence[str] | None = None,
         spot: Spot | None = _UNSET,
         ssh_keys: list[str] | None = None,
         tags: Sequence[str] | None = None,
@@ -2498,6 +2754,12 @@ class Sandboxes:
         tags and metadata are its own, on top of its template's, whose value for a key its own
         replaces. They are not a place for secrets: they are shown wherever the sandbox is,
         and sent in its webhooks.
+        connections are the account's connections it uses beside its template's, by name
+        (connections.list()): its commands find each under its name holding a stand-in, and the
+        token goes only to its service. user is your own id for the user it is made for: it is
+        theirs for its whole life, and only their connections reach it, those user_connections
+        names. One not connected now raises ApiError connection_missing, naming it, so you can send
+        them to connect first. These take a key with secret.write that reaches the whole account.
 
         If the create fails part way or its answer is lost, it is sent again with the same
         key, which gives the same machine back and never a second one. Pass
@@ -2538,6 +2800,12 @@ class Sandboxes:
         if guilds is not None:
             # Guilds it may join beside its template's: {"guild": name, "roles": [...] or None}. A fork takes none of them.
             body["guilds"] = [dict(each) for each in guilds]
+        if connections is not None:
+            body["connections"] = list(connections)
+        if user is not None:
+            body["user"] = user
+        if user_connections is not None:
+            body["userConnections"] = list(user_connections)
         if spot is not _UNSET:
             body["spot"] = None if spot is None else json_of(spot)
         if ssh_keys is not None:
@@ -3970,6 +4238,8 @@ class Agental:
         self.subscriptions = Subscriptions(self._http)
         #: The account's Tailscale OAuth client, its secret sealed here: sandboxes join the account's tailnet with it.
         self.tailscale = Tailscale(self._http)
+        #: The account's connections to accounts at other services (GitHub, or through OAuth apps of yours), and your users': sandboxes act in them without ever holding the token.
+        self.connections = Connections(self._http)
         #: Guilds, where agents work together under identities of the guild's design: set up by a person, joined by agents.
         self.guilds = Guilds(self._http)
         #: The organizations the key's person is in, and the members and invites of a team.

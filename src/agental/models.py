@@ -202,6 +202,68 @@ class TailscaleIntegration:
 
 
 @dataclass
+class ConnectionSignIn:
+    """A connection's sign-in under way."""
+
+    #: The one-time link to open in the browser where the person approves it: answered only by
+    #: connect(), and None when the connection is asked after.
+    url: str | None
+    expires_at: str
+
+
+@dataclass
+class Connection:
+    """A connection to an account at another service (docs/connections.md): never its token, which agental's API cannot read."""
+
+    id: str
+    #: The variable its sandboxes read, holding a stand-in; for the account's own, also the account secret its token is kept as.
+    name: str
+    #: Your user it is, by your own id; None for the account's own.
+    user: str | None
+    #: The app it signs in through: one of yours, or agental:<service> for agental's own.
+    app: str
+    #: The service it signs in to through agental's own app, as "github"; None for one through an app of yours.
+    service: str | None
+    #: none, signing_in, signed_in or signed_out.
+    state: str
+    sign_in: ConnectionSignIn | None
+    scopes: list[str]
+    #: What the service said it granted; empty where it did not say.
+    granted: list[str]
+    #: Where its token goes: the hosts its service names, and never into a sandbox.
+    hosts: list[str]
+    expires_at: str | None
+    renew_after: str | None
+    #: Why it is signed out, or why the last sign-in or renewal did not finish.
+    why: str | None
+    signed_in_at: str | None
+    created_at: str
+
+
+@dataclass
+class ConnectionApp:
+    """An OAuth app of yours a connection signs in through: never what it holds, which agental's API cannot read."""
+
+    name: str
+    #: The account's own connections that sign in through it.
+    used_by: list[str]
+    #: How many of your users' connections sign in through it.
+    end_users: int
+    #: Where your users' browsers may be sent on to once the service sent them back.
+    return_urls: list[str]
+    created_at: str
+    updated_at: str
+
+
+@dataclass
+class ConnectionApps:
+    """The account's OAuth apps, and the address to register each with at its service as its redirect (callback)."""
+
+    apps: list[ConnectionApp]
+    return_url: str
+
+
+@dataclass
 class GuildRole:
     """A role of a guild: its seats (None for any number) and whether an identity of it is kept or released when its sandbox is deleted."""
 
@@ -1382,7 +1444,8 @@ class Snapshot:
     memory_retires_at: str | None = None
     #: Where it is kept. "server_and_storage": on its server, and a whole copy is in storage. "storage": in storage only, after its server was lost or emptied; rolling
     #: back to it or making a sandbox from it restores the copy, which takes minutes. "server": on its server only, with no
-    #: whole copy in storage yet. "your_server": on a server your organization joined, which is never copied. A copy holds the disk, not
+    #: whole copy in storage yet. "your_server": on a server your organization joined, which is never copied. "your_archive": inside
+    #: its archived sandbox's archive in your organization's own bucket; start that sandbox to use it. A copy holds the disk, not
     #: the memory. None from an API that does not send it.
     kept: str | None = None
     #: When its whole copy in storage was made, ISO 8601, for "server_and_storage" and "storage". None otherwise.

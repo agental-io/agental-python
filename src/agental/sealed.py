@@ -29,7 +29,7 @@ from .errors import AgentalError
 SEALED_SUITE = "x25519-hkdf-sha256-aes256gcm"
 """The one suite envelopes are sealed with."""
 
-SEALED_PURPOSES = ("variable", "tailscale-oauth", "sign-in-code")
+SEALED_PURPOSES = ("variable", "tailscale-oauth", "sign-in-code", "connection-app")
 """The uses a value can be sealed for: a box uses it for that alone."""
 
 ROOT_PUBLIC_KEYS: Sequence[str] = ("jNdFf3FKdbFQ5J-1e_NE7ZzuaNPRdci-mzlGj384Rmw",)
@@ -84,8 +84,11 @@ def seal(
     the key may hold this organization's secrets. Raises SealingError otherwise.
 
     purpose is what the value is for, sealed with it: "variable", a sandbox's variable put in on
-    its hosts, or "tailscale-oauth", an organization's Tailscale OAuth client secret a box mints
-    node keys with. A box uses the value for that alone."""
+    its hosts; "tailscale-oauth", an organization's Tailscale OAuth client secret a box mints
+    node keys with; "sign-in-code", a code pasted to a subscription's sign-in; or
+    "connection-app", an OAuth app a box signs a connection in through, its client id, secret and
+    service as JSON, sealed for the service's token host (docs/connections.md). A box uses the
+    value for that alone."""
     verify_sealing_key(key, roots)
     return _seal_with(key, value, hosts, org, name, purpose, sealed_at, X25519PrivateKey.generate())
 

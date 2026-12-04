@@ -108,6 +108,10 @@ def test_a_value_is_sealed_as_a_variable_unless_told_otherwise_and_never_for_an_
         sealed_module.X25519PrivateKey.from_private_bytes(sealed_module._from_b64(case["ephemeral"]["privateKey"])),
     )
     assert default == case["envelope"]
+    # An OAuth app a box signs a connection in through (docs/connections.md), as the TypeScript SDK seals one.
+    seal_with_ephemeral_for_tests(
+        VECTORS["keys"][case["sealingKey"]], s["value"], s["hosts"], s["org"], s["name"], "connection-app", s["sealedAt"], case["ephemeral"]["privateKey"]
+    )
     with pytest.raises(SealingError):
         seal_with_ephemeral_for_tests(
             VECTORS["keys"][case["sealingKey"]], s["value"], s["hosts"], s["org"], s["name"], "shell", s["sealedAt"], case["ephemeral"]["privateKey"]
