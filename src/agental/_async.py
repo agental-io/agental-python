@@ -178,6 +178,7 @@ from .models import (
     build,
     json_of,
     OrgSshKey,
+    OrgSshKeyAdded,
     OrgSshKeyChange,
 )
 
@@ -1247,7 +1248,7 @@ class AsyncOrgSshKeys:
     async def get(self, key_id: str) -> OrgSshKey:
         return build(OrgSshKey, await self._http.run(_core.one(Call("GET", self._path(key_id), replay=True))))
 
-    async def add(self, public_key: str, *, templates: builtins.list[str] | None = None) -> OrgSshKeyChange:
+    async def add(self, public_key: str, *, templates: builtins.list[str] | None = None) -> OrgSshKeyAdded:
         """Lets one OpenSSH public key line in, as "ssh-ed25519 AAAA... you@laptop", to the
         sandboxes of the templates given by id, or of every template when none are. A key the
         organization has already is answered as it is, its templates unchanged: set_templates()
@@ -1257,7 +1258,7 @@ class AsyncOrgSshKeys:
             body["templates"] = list(templates)
         # Adding the same key twice answers the key as it is, so a lost answer is safely asked again.
         # The answer to a second ask says no sandbox was missed: the first ask's own notReached, lost with it, is not known.
-        return build(OrgSshKeyChange, await self._http.run(_core.one(Call("POST", "/v1/ssh-keys", body=body, replay=True))))
+        return build(OrgSshKeyAdded, await self._http.run(_core.one(Call("POST", "/v1/ssh-keys", body=body, replay=True))))
 
     async def set_templates(self, key_id: str, templates: builtins.list[str]) -> OrgSshKeyChange:
         """Changes the templates whose sandboxes a key logs in to: ids, or [EVERY_TEMPLATE]."""
@@ -1265,7 +1266,8 @@ class AsyncOrgSshKeys:
 
     async def remove(self, key_id: str) -> builtins.list[str]:
         """Removes a key from the organization and every sandbox of it. Gives the sandboxes it
-        could not reach now, which lose it before their SSH port next opens."""
+        could not reach now: it is tried again on each until it is out, and until then it may still
+        log in there."""
         body = await self._http.run(_core.one(Call("DELETE", self._path(key_id))))
         return list(body["notReached"])
 

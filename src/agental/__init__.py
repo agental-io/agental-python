@@ -85,6 +85,7 @@ from ._version import __version__ as __version__
 from .errors import AgentalConnectionError, AgentalError, AgentSilentError, AgentalTimeoutError, ApiError, BURST_REFUSALS, ProxyError
 from .models import (
     OrgSshKey,
+    OrgSshKeyAdded,
     OrgSshKeyChange,
     Guild,
     GuildChannel,
@@ -259,6 +260,7 @@ from .models import (
     SandboxNetwork,
     LostSnapshot,
     SandboxLoss,
+    SandboxServer,
     SandboxSpot,
     Spot,
     SandboxNetworkDetail,
@@ -421,6 +423,7 @@ __all__ = [
     "AccountSecrets",
     "OrgSshKeys",
     "OrgSshKey",
+    "OrgSshKeyAdded",
     "OrgSshKeyChange",
     "AccountSecret",
     "SecretAlias",
@@ -628,6 +631,7 @@ __all__ = [
     "SandboxNetwork",
     "LostSnapshot",
     "SandboxLoss",
+    "SandboxServer",
     "SandboxSpot",
     "Spot",
     "SandboxNetworkDetail",

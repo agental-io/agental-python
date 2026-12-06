@@ -2453,6 +2453,12 @@ def test_a_servers_join_steps_are_read_in_order_and_an_api_before_them_gives_non
     assert agental.servers.get(SERVER_ID).join_steps is None
 
 
+def test_an_install_that_stopped_before_its_server_joined_is_read_with_its_time() -> None:
+    agental, _ = scripted(answer(200, server(installStoppedAt="2026-12-04T10:00:40.000Z")), answer(200, server()))
+    assert agental.servers.get(SERVER_ID).install_stopped_at == "2026-12-04T10:00:40.000Z"
+    assert agental.servers.get(SERVER_ID).install_stopped_at is None
+
+
 def test_a_server_is_declared_gone_with_its_label_and_why_and_a_refusal_says_its_code() -> None:
     agental, script = scripted(
         answer(200, {"gone": True, "sandboxesWaiting": 3}),
@@ -3608,8 +3614,8 @@ def test_a_subscription_is_signed_in_and_claudes_pasted_code_is_sealed_here_for_
 def test_the_organizations_ssh_keys_are_listed_let_in_moved_between_templates_and_removed_each_giving_the_sandboxes_it_could_not_reach() -> None:
     key = {"id": "key_0", "fingerprint": "SHA256:abc", "type": "ssh-ed25519", "comment": "ian@laptop", "templates": ["*"], "addedBy": "acct_1", "addedAt": "2026-12-04T10:00:00.000Z"}
     agental, script = scripted(
-        answer(201, {"key": key, "notReached": []}),
-        answer(201, {"key": {**key, "templates": ["tpl_1"]}, "notReached": []}),
+        answer(201, {"key": key, "added": True, "fromTemplates": [], "notReached": []}),
+        answer(201, {"key": {**key, "templates": ["tpl_1", "tpl_2"]}, "added": True, "fromTemplates": ["tpl_2"], "notReached": []}),
         answer(200, {"keys": [key]}),
         answer(200, key),
         answer(200, {"key": {**key, "templates": ["tpl_1", "tpl_2"]}, "notReached": ["sbx_0123456789abcdef"]}),
@@ -3618,7 +3624,8 @@ def test_the_organizations_ssh_keys_are_listed_let_in_moved_between_templates_an
     line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ian@laptop"
     assert agental.ssh_keys.add(line).key.templates == ["*"]
     assert (script.sent[0].method, script.sent[0].url.path, script.body(0)) == ("POST", "/v1/ssh-keys", {"publicKey": line})
-    agental.ssh_keys.add(line, templates=["tpl_1"])
+    picked = agental.ssh_keys.add(line, templates=["tpl_1"])
+    assert (picked.added, picked.from_templates) == (True, ["tpl_2"])
     assert script.body(1) == {"publicKey": line, "templates": ["tpl_1"]}
     listed = agental.ssh_keys.list()
     assert [(each.id, each.added_by) for each in listed] == [("key_0", "acct_1")]

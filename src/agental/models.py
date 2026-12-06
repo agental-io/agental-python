@@ -36,6 +36,8 @@ ApiKeyAction = Literal[
     "network.write",
     "secret.read",
     "secret.write",
+    "connection.read",
+    "connection.link",
     "email.read",
     "email.send",
     "email.manage",
@@ -665,6 +667,16 @@ class SandboxLoss:
 
 
 @dataclass
+class SandboxServer:
+    """The server of your organization's own a sandbox is on (region "own")."""
+
+    #: Its id, as the servers list names it.
+    id: str
+    #: Your organization's own name for it.
+    label: str
+
+
+@dataclass
 class SandboxInfo:
     """A sandbox as the API reports it."""
 
@@ -725,6 +737,8 @@ class SandboxInfo:
     spot: SandboxSpot | None = None
     #: Set when its only copy was on a server that failed for good. None for any other sandbox, and from an API older than it.
     lost: SandboxLoss | None = None
+    #: The server of your organization's own it is on. None on agental's servers, where it is on none, and from an API older than it.
+    server: SandboxServer | None = None
 
 
 @dataclass
@@ -1555,11 +1569,27 @@ class OrgSshKeyChange:
     """A key let in or changed, and the sandboxes the change could not reach now.
 
     Those are running sandboxes whose machine could not be asked, and stopped ones whose kept SSH
-    port could not be closed: each is put right before its SSH port is next opened.
+    port could not be closed. A key let in reaches a running one at its next start. A change or a
+    removal is tried again until it is in, and until then the key it took away may still log in
+    there: stopping the sandbox is the sure way.
     """
 
     key: OrgSshKey
     not_reached: list[str]
+
+
+@dataclass
+class OrgSshKeyAdded(OrgSshKeyChange):
+    """A key let in for the organization.
+
+    ``added`` is False when the organization had it already: it is answered as it is, its
+    templates unchanged (and False on a repeat of an ask whose answer was lost).
+    ``from_templates`` are the templates that let the key in themselves and gave it up to this
+    list, which picks them on top of those asked for.
+    """
+
+    added: bool
+    from_templates: list[str]
 
 
 @dataclass
@@ -2886,7 +2916,7 @@ class RunsOnRepositories:
 
 @dataclass
 class InsightSubject:
-    """What an insight is about: a repository (owner/name), a webhook, or the organization."""
+    """What an insight is about: a repository (owner/name), a webhook, the organization, a subscription, or a connection."""
 
     type: str
     id: str
@@ -2908,9 +2938,11 @@ class Insight:
 
     #: Stable while the same thing goes on: its kind and what it is about.
     id: str
-    #: ci_pool_full, webhook_failing, webhook_off or credits_low. New kinds are added as features are: read an unknown one by its title and detail.
+    #: ci_pool_full, webhook_failing, webhook_off, credits_low, subscription_stale, connection_signed_out,
+    #: connection_renewal_failing, connection_ending, connection_service_refused or connection_request_refused.
+    #: New kinds are added as features are: read an unknown one by its title and detail.
     kind: str
-    #: ci_runners, webhooks or billing.
+    #: ci_runners, webhooks, billing, subscriptions or connections.
     area: str
     subject: InsightSubject
     title: str
@@ -3648,6 +3680,9 @@ class Server:
     cores: int | None
     #: Its join, step by step, in the order they happen on it. None from an API before them.
     join_steps: list[ServerJoinStep] | None
+    #: When its install stopped before it joined, by agental's clock: the lines it printed on the
+    #: server say why. None while it goes on, once it is run again, and from an API before it.
+    install_stopped_at: str | None
     #: None from an API before it.
     smt: ServerSmt | None
     ksm: ServerKsm | None
