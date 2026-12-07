@@ -24,6 +24,8 @@ DOCUMENT = ROOT.parent.parent / "openapi.json"
 
 NAMED = {
     "Sandbox": models.SandboxInfo,
+    "Approval": models.Approval,
+    "ApprovalApprovers": models.ApprovalApprovers,
     "Guild": models.Guild,
     "GuildChannel": models.GuildChannel,
     "GuildMessage": models.GuildMessage,
@@ -31,6 +33,9 @@ NAMED = {
     "GuildMember": models.GuildMember,
     "GuildTemplate": models.GuildTemplate,
     "GuildRole": models.GuildRole,
+    "GuildHandoff": models.GuildHandoff,
+    "GuildBarrier": models.GuildBarrier,
+    "GuildBarrierWithRequests": models.GuildBarrierWithRequests,
     "GuildFormField": models.GuildFormField,
     "SandboxAutoStop": models.SandboxAutoStop,
     "ExecResult": models.ExecResult,

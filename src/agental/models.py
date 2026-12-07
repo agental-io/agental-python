@@ -267,6 +267,15 @@ class ConnectionApps:
 
 
 @dataclass
+class GuildHandoff:
+    """Automatic linear next-hop handoff when a request is answered."""
+
+    to_role: str
+    channel: str
+    as_request: bool
+
+
+@dataclass
 class GuildRole:
     """A role of a guild: its seats (None for any number) and whether an identity of it is kept or released when its sandbox is deleted."""
 
@@ -281,6 +290,8 @@ class GuildRole:
     posts_to: list[str] | None
     #: Its address in the guild's mail domain: mail to it from the organization's people becomes a request to the role. None where there is no mail domain.
     address: str | None = None
+    #: Optional linear next-hop handoff applied automatically when a request to this role is answered.
+    on_answer: GuildHandoff | None = None
 
 
 @dataclass
@@ -446,6 +457,11 @@ class GuildMessage:
     request: GuildRequestState | None
     #: The mail this request came by, readable with Guilds.mail_raw for 7 days; the request's text outlives it.
     mail_id: str | None = None
+    on_answer: GuildHandoff | None = None
+    parent_request_id: str | None = None
+    handoff_depth: int = 0
+    handoff_message_id: str | None = None
+    approval_id: str | None = None
 
 
 @dataclass
@@ -489,6 +505,30 @@ class GuildRequestWithAnswer:
 
 
 @dataclass
+class GuildBarrier:
+    """A waitFor barrier bundling multiple requests until they all settle."""
+
+    id: str
+    guild_id: str
+    member_id: str
+    parent_request_id: str | None
+    label: str | None
+    request_ids: list[str]
+    status: Literal["open", "ready", "received"]
+    created_at: str
+    ready_at: str | None
+    received_at: str | None
+
+
+@dataclass
+class GuildBarrierWithRequests:
+    """A waitFor barrier with its watched requests and answers."""
+
+    barrier: GuildBarrier
+    requests: list[GuildRequestWithAnswer]
+
+
+@dataclass
 class GuildRequests:
     """
     The open requests an identity owes and waits on, and the answered ones it asked whose answer it has not marked
@@ -499,6 +539,7 @@ class GuildRequests:
     waiting: list[GuildMessage]
     open: list[GuildMessage]
     answered: list[GuildRequestWithAnswer] = field(default_factory=list)
+    barriers: list[GuildBarrierWithRequests] = field(default_factory=list)
 
 
 @dataclass
@@ -507,6 +548,55 @@ class GuildNotes:
 
     text: str
     updated_at: str | None
+
+
+@dataclass
+class ApprovalApprovers:
+    """Who may grant or reject an approval."""
+
+    kind: Literal["owners_and_admins", "any_member", "users"]
+    user_ids: list[str] | None = None
+
+
+@dataclass
+class ApprovalRequester:
+    """Who requested an approval."""
+
+    kind: Literal["member", "person", "key", "sandbox"]
+    id: str
+    name: str
+
+
+@dataclass
+class ApprovalDecider:
+    """The signed-in organization member who decided an approval."""
+
+    user_id: str
+    name: str
+
+
+@dataclass
+class Approval:
+    """A typed human approval bound to a subject and exact digest."""
+
+    id: str
+    kind: Literal["guild_gate", "connection_write", "custom"]
+    subject: str
+    digest: str
+    summary: str
+    url: str | None
+    approvers: ApprovalApprovers
+    status: Literal["pending", "approved", "rejected", "expired", "superseded", "cancelled"]
+    expires_at: str
+    created_at: str
+    requested_by: ApprovalRequester
+    decided_by: ApprovalDecider | None
+    decided_at: str | None
+    decision_note: str | None
+    superseded_by: str | None
+    guild_id: str | None
+    guild_request_id: str | None
+    connection_id: str | None
 
 
 @dataclass
@@ -775,8 +865,10 @@ class TemplateStart:
     size: str
     #: The snapshot it starts from, or None for a new machine.
     snapshot_id: str | None
-    #: Seconds a sandbox made from it runs after each start before it is stopped. None is the deployment's default, and so it is from an API older than it.
+    #: Seconds a sandbox made from it runs after each start before its time limit acts. None is the deployment's default, and so it is from an API older than it.
     ttl_seconds: int | None = None
+    #: What that time limit does: "delete", "stop" or "pause". "delete" from an API older than it.
+    on_timeout: str = "delete"
     #: The image of yours it starts from, as my-app or my-app@7 for a pinned build; None for our own image, a snapshot, or an API older than it.
     image: str | None = None
     #: The region it is made in when its create names none; None for the account's default, or an API older than it.

@@ -1971,16 +1971,20 @@ class Template:
         snapshot_id: str | None = _UNSET,
         image: str | None = _UNSET,
         ttl_seconds: int | None = _UNSET,
+        on_timeout: Literal["delete", "stop", "pause"] = _UNSET,
         region: str | None = _UNSET,
         spot: Spot | None = _UNSET,
     ) -> TemplateStart:
         """Sets what a sandbox made from it starts as, from now on.
 
         size is its size, snapshot_id the snapshot it starts from, and ttl_seconds how many
-        seconds it runs after each start before it is stopped, 60 at the least. snapshot_id
+        seconds it runs after each start before its time limit acts, 60 at the least. snapshot_id
         left out or None is a new machine. ttl_seconds left out stays as it was, and None is
         the deployment's default. One over max_ttl_seconds of policy() is refused with
-        ttl_too_long. region is where a sandbox made from it is made when its create names no
+        ttl_too_long. on_timeout is what that time limit does: "delete" (with its disk),
+        "stop" (its disk kept) or "pause" (its memory kept too, after the account's first
+        top-up). Left out it stays as it was, and a create's own on_timeout wins over it.
+        region is where a sandbox made from it is made when its create names no
         region: None is the account's default, and left out it stays as it was. spot, as
         Spot(on_reclaim="delete"), makes sandboxes made from it spot unless their create says
         otherwise: None makes standard ones, and left out it stays as it was. image is one of
@@ -1989,7 +1993,7 @@ class Template:
         snapshot_id is sent, which takes its place; None is our own image. Sandboxes made
         before keep their size, their disk, their time limit, their region and spot.
         """
-        sent = (("snapshotId", snapshot_id), ("image", image), ("ttlSeconds", ttl_seconds), ("region", region))
+        sent = (("snapshotId", snapshot_id), ("image", image), ("ttlSeconds", ttl_seconds), ("onTimeout", on_timeout), ("region", region))
         body: dict[str, Any] = {"size": size, **{key: value for key, value in sent if value is not _UNSET}}
         if spot is not _UNSET:
             body["spot"] = None if spot is None else json_of(spot)
