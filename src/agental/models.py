@@ -276,6 +276,31 @@ class GuildHandoff:
 
 
 @dataclass
+class GuildRunner:
+    """What serves a role: a coding agent, the model it runs on, and the template whose sandboxes run it."""
+
+    #: claude, codex, copilot or grok.
+    agent: str
+    #: As the agent's --model takes it (haiku, opus); None for its default.
+    model: str | None
+    #: None to a key held to some sandboxes or templates.
+    template_id: str | None
+
+
+@dataclass
+class GuildRoleHolder:
+    """The sandbox agental keeps for a role with a runner: it joins in the role and is woken by each request to it."""
+
+    #: making, ready (asleep or at work) or failed.
+    state: Literal["making", "ready", "failed"]
+    #: Why it is failed, said to the person; None otherwise.
+    reason: str | None
+    sandbox_id: str | None
+    member_id: str | None
+    job_id: str | None
+
+
+@dataclass
 class GuildRole:
     """A role of a guild: its seats (None for any number) and whether an identity of it is kept or released when its sandbox is deleted."""
 
@@ -292,6 +317,10 @@ class GuildRole:
     address: str | None = None
     #: Optional linear next-hop handoff applied automatically when a request to this role is answered.
     on_answer: GuildHandoff | None = None
+    #: The agent and model that serve the role, and the template they run on; None for none.
+    runner: GuildRunner | None = None
+    #: The sandbox that serves the role, where it has a runner; None to an agent or a key held to some sandboxes or templates.
+    holder: GuildRoleHolder | None = None
 
 
 @dataclass
@@ -767,6 +796,19 @@ class SandboxServer:
 
 
 @dataclass
+class SandboxImage:
+    """The image of your organization's a sandbox was made from."""
+
+    #: Its name, as the images list names it.
+    name: str
+    #: The number of the build it was made from.
+    build: int
+    #: Whether it holds a desktop and a browser to drive from outside: True for one built FROM agental:full, False on the
+    #: basic base (FROM agental), whose sandboxes have neither.
+    desktop: bool
+
+
+@dataclass
 class SandboxInfo:
     """A sandbox as the API reports it."""
 
@@ -784,7 +826,7 @@ class SandboxInfo:
     created_at: str
     updated_at: str
     stopped_at: str | None
-    #: Seconds it runs after a start before it is stopped. None is the deployment's default.
+    #: Seconds it runs after a start before its time limit acts (deleted, unless on_timeout says stop or pause). None is the deployment's default.
     ttl_seconds: int | None
     #: What its time limit does when it runs out: "delete" (with its disk), "stop" and keep its disk, or "pause", keeping its memory too.
     on_timeout: Literal["delete", "stop", "pause"]
@@ -829,6 +871,8 @@ class SandboxInfo:
     lost: SandboxLoss | None = None
     #: The server of your organization's own it is on. None on agental's servers, where it is on none, and from an API older than it.
     server: SandboxServer | None = None
+    #: The image of your organization's it was made from. None for one of agental's own image, and from an API older than it.
+    image: SandboxImage | None = None
 
 
 @dataclass
@@ -841,7 +885,7 @@ class SandboxAutoStop:
     auto_stop_at: str | None
     #: Seconds from now until then. None with auto_stop_at.
     seconds_left: int | None
-    #: Seconds each start runs before it is stopped, unless the stop is moved. None is the deployment's default.
+    #: Seconds each start runs before its time limit acts, unless that time is moved. None is the deployment's default.
     ttl_seconds: int | None
     #: ttl: its last start and ttl_seconds. account: a move by one of its account's keys, or the console.
     #: sandbox: a move by the sandbox itself. None with auto_stop_at.

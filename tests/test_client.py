@@ -1870,6 +1870,20 @@ def test_with_no_key_given_a_client_uses_the_agental_commands_sign_in_for_that_a
         Agental()
 
 
+def test_a_role_is_served_by_claude_haiku_in_one_call_and_its_runner_taken_away_in_another() -> None:
+    runner = {"agent": "claude", "model": "haiku", "templateId": "tpl_1"}
+    guild = {"id": "gld_1", "name": "shop", "brief": "", "roles": [{"name": "reviewer", "seats": 1, "onDelete": "keep", "claimMinutes": None, "postsPerMinute": None, "postsTo": None, "runner": runner}], "form": [], "templates": [], "paused": None, "createdAt": "t", "updatedAt": "t"}
+    agental, script = scripted(answer(200, guild), answer(200, {**guild, "roles": [{**guild["roles"][0], "runner": None}]}))
+    served = agental.guilds.set_runner("shop", "blog manager", agent="claude", model="haiku", template_name="guild-review").roles[0].runner
+    assert served is not None and (served.agent, served.model, served.template_id) == ("claude", "haiku", "tpl_1")
+    assert agental.guilds.delete_runner("shop", "reviewer").roles[0].runner is None
+    assert [(one.method, one.url.raw_path.decode()) for one in script.sent] == [
+        ("PUT", "/v1/guilds/shop/roles/blog%20manager/runner"),
+        ("DELETE", "/v1/guilds/shop/roles/reviewer/runner"),
+    ]
+    assert json.loads(script.sent[0].content) == {"agent": "claude", "templateName": "guild-review", "model": "haiku"}
+
+
 def test_a_guild_is_made_attached_joined_listed_left_and_handed_over_by_calls_of_their_own() -> None:
     guild = {"id": "gld_1", "name": "marketing", "brief": "", "roles": [{"name": "reviewer", "seats": 2, "onDelete": "release"}], "form": [], "templates": [], "paused": None, "createdAt": "t", "updatedAt": "t"}
     member = {"id": "gmb_1", "name": "Atlas", "role": "reviewer", "answers": {}, "holder": "sandbox", "sandboxId": "sbx_1", "joinedAt": "t"}

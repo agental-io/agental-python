@@ -130,6 +130,7 @@ from .models import (
     RunningOverTime,
     SandboxAutoStop,
     SandboxEmail,
+    SandboxImage,
     SandboxInfo,
     SandboxSpot,
     Spot,
@@ -1700,6 +1701,28 @@ class AsyncGuilds:
             body["form"] = list(form)
         return build(Guild, await self._http.run(_core.one(Call("PATCH", f"/v1/guilds/{quote(name, safe='')}", body=body, replay=True))))
 
+    async def set_runner(self, name: str, role: str, *, agent: str, model: str | None = None, template_id: str | None = None, template_name: str | None = None) -> Guild:
+        """Sets what serves one role: a coding agent, the model it runs on, and the template whose sandboxes run it, by template_id or template_name.
+
+        The agent reaches its vendor by that template's own choice for it (subscription or API key)::
+
+            await agental.guilds.set_runner("shop", "reviewer", agent="claude", model="haiku", template_name="guild-review")
+        """
+        body: dict[str, Any] = {"agent": agent}
+        if template_id is not None:
+            body["templateId"] = template_id
+        if template_name is not None:
+            body["templateName"] = template_name
+        if model is not None:
+            body["model"] = model
+        path = f"/v1/guilds/{quote(name, safe='')}/roles/{quote(role, safe='')}/runner"
+        return build(Guild, await self._http.run(_core.one(Call("PUT", path, body=body, replay=True))))
+
+    async def delete_runner(self, name: str, role: str) -> Guild:
+        """Takes away what serves a role."""
+        path = f"/v1/guilds/{quote(name, safe='')}/roles/{quote(role, safe='')}/runner"
+        return build(Guild, await self._http.run(_core.one(Call("DELETE", path, replay=True))))
+
     async def delete(self, name: str) -> None:
         """Deletes it, with its identities, for good."""
         await self._http.run(_core.one(Call("DELETE", f"/v1/guilds/{quote(name, safe='')}")))
@@ -2198,6 +2221,11 @@ class AsyncSandbox:
         return self.info.pending_size
 
     @property
+    def image(self) -> SandboxImage | None:
+        """The image of your organization's it was made from, as last read: None for one of agental's own image."""
+        return self.info.image
+
+    @property
     def egress_address(self) -> str | None:
         """The IPv4 address its connections to the internet leave from, as last read while it ran: None when it is not running or that is not known."""
         return self.info.egress_address
@@ -2221,7 +2249,7 @@ class AsyncSandbox:
         metadata: dict[str, str | None] = _UNSET,
         spot: Spot | None = _UNSET,
     ) -> AsyncSandbox:
-        """Changes its name, or how many seconds it runs after each start before it is stopped. ttl_seconds=None is the deployment's default.
+        """Changes its name, or how many seconds it runs after each start before its time limit acts (deletes it, unless on_timeout says stop or pause). ttl_seconds=None is the deployment's default.
 
         A ttl_seconds set while it runs puts its stop back to its last start and the new
         ttl_seconds, in place of one set_auto_stop() moved. tags are put in place of its own,
@@ -2740,7 +2768,7 @@ class AsyncSandboxes:
         snapshot_id. Left out, the template's start says; None makes it from our own image whatever
         it says. It is refused with ApiError image_not_found for a name none of your images has, and
         image_not_ready while no build of it is ready. ttl_seconds is how many seconds
-        it runs after each start before it is stopped, 60 at the least: left out, what the
+        it runs after each start before its time limit acts, 60 at the least: left out, what the
         template's start says, and where that says none, the deployment's default; None is
         the deployment's default whatever the template says. on_timeout is what that time
         limit does when it runs out: "delete" (the default) deletes the sandbox with its disk,
