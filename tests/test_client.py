@@ -1949,6 +1949,26 @@ def test_a_guild_is_planned_with_one_call_that_makes_nothing_and_its_problems_co
     assert script.body(0) == {"name": "shop", "roles": [{"name": "pm", "seats": 1}], "templates": [{"templateName": "writers"}]}
 
 
+def test_a_ready_made_guild_is_planned_and_made_from_its_pattern_by_one_call_each_and_the_trigger_secret_comes_back_once() -> None:
+    plan = {"ok": True, "problems": [], "guild": {"name": "support-desk", "brief": "", "roles": [], "form": [], "templates": [], "triggers": [{"name": "helpdesk", "toRole": "triage"}]}}
+    trigger = {
+        "id": "gtr_1", "name": "helpdesk", "toRole": "triage", "channel": "general", "url": "https://agental.run/gtr_1", "signature": "bearer",
+        "header": None, "ratePerMinute": 10, "signingSecretSet": False, "events": None, "createdAt": "t", "rotatedAt": None,
+    }
+    made = {
+        "id": "gld_1", "name": "support-desk", "brief": "", "roles": [], "form": [], "templates": [], "paused": None, "mail": None,
+        "createdAt": "t", "updatedAt": "t", "triggers": [{"trigger": trigger, "secret": "s3cret"}],
+    }
+    agental, script = scripted(answer(200, plan), answer(201, made))
+    planned = agental.guilds.plan_from("support-desk", template_name="agents")
+    assert planned.guild.triggers is not None and planned.guild.triggers[0].to_role == "triage"
+    created = agental.guilds.create_from("support-desk", template_name="agents", monthly_cap_micros=None)
+    assert created.triggers is not None and created.triggers[0].secret == "s3cret"
+    assert [(one.method, one.url.path) for one in script.sent] == [("POST", "/v1/guilds/plan"), ("POST", "/v1/guilds")]
+    assert script.body(0) == {"from": "support-desk", "templateName": "agents"}
+    assert script.body(1) == {"from": "support-desk", "templateName": "agents", "monthlyCapMicros": None}
+
+
 def test_a_guilds_messages_are_posted_read_confirmed_asked_taken_closed_noted_and_paused_by_calls_of_their_own() -> None:
     message = {
         "id": "gms_1", "seq": 1, "channel": "general", "from": {"kind": "member", "memberId": "gmb_1", "name": "Atlas"}, "to": None, "toRole": "reviewer",

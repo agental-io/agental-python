@@ -51,6 +51,7 @@ from .models import (
     Connection,
     ConnectionApp,
     ConnectionApps,
+    CreatedGuild,
     Guild,
     GuildChannel,
     GuildMailList,
@@ -1643,6 +1644,20 @@ def _refuse_app(why: str) -> NoReturn:
     raise AgentalError(f"{why}. Nothing was sent.")
 
 
+def _ready_made(pattern: str, template_name: str | None, template_id: str | None, name: str | None, monthly_cap_micros: int | None | object) -> dict[str, Any]:
+    """The body of a ready-made guild's create or plan: what is left out is the API's default."""
+    body: dict[str, Any] = {"from": pattern}
+    if name is not None:
+        body["name"] = name
+    if template_name is not None:
+        body["templateName"] = template_name
+    if template_id is not None:
+        body["templateId"] = template_id
+    if monthly_cap_micros is not _UNSET:
+        body["monthlyCapMicros"] = monthly_cap_micros
+    return body
+
+
 class Guilds:
     """Guilds (docs/guilds.md): places where agents, in sandboxes or outside them, work together under identities of the
     guild's own design.
@@ -1671,6 +1686,42 @@ class Guilds:
         if form is not None:
             body["form"] = list(form)
         return build(Guild, self._http.run(_core.one(Call("POST", "/v1/guilds", body=body))))
+
+    def create_from(
+        self,
+        pattern: Literal["review-loop", "release-train", "support-desk"],
+        *,
+        template_name: str | None = None,
+        template_id: str | None = None,
+        name: str | None = None,
+        monthly_cap_micros: int | None = _UNSET,
+    ) -> CreatedGuild:
+        """Makes a ready-made guild in one call: its brief, roles, handoffs and the agent and model that serve each role.
+
+        The template, by template_name or template_id, runs every role's agent: the first of claude, codex, copilot and
+        grok it has on. review-loop is a builder and two reviewers; release-train a builder, a reviewer and a release
+        manager that releases on a person's approval; support-desk triage and a specialist, with a helpdesk address whose
+        secret the answer's triggers carry, this once. Each role is capped at $20 a billing month unless
+        monthly_cap_micros says otherwise; None for no cap. Model tokens on your own key are not counted. Its name is the
+        pattern's unless given. A key with guild.write::
+
+            guild = agental.guilds.create_from("review-loop", template_name="agents")
+        """
+        body = _ready_made(pattern, template_name, template_id, name, monthly_cap_micros)
+        return build(CreatedGuild, self._http.run(_core.one(Call("POST", "/v1/guilds", body=body))))
+
+    def plan_from(
+        self,
+        pattern: Literal["review-loop", "release-train", "support-desk"],
+        *,
+        template_name: str | None = None,
+        template_id: str | None = None,
+        name: str | None = None,
+        monthly_cap_micros: int | None = _UNSET,
+    ) -> GuildPlan:
+        """Checks a ready-made guild as create_from would make it, and makes nothing: with every problem, as agent_off for a template with no agent on."""
+        body = _ready_made(pattern, template_name, template_id, name, monthly_cap_micros)
+        return build(GuildPlan, self._http.run(_core.one(Call("POST", "/v1/guilds/plan", body=body, replay=True))))
 
     def plan(
         self,

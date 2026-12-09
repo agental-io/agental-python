@@ -380,6 +380,26 @@ class Guild:
 
 
 @dataclass
+class CreatedGuild(Guild):
+    """A guild as create_from answers it: a ready-made one, with the addresses for events from outside it came with."""
+
+    #: Each address with its secret, shown this once; None for a guild that came with none. Anyone holding a secret can
+    #: give the role work on your own key's tokens: keep it on a server, and rotate it if it is lost or leaked.
+    triggers: list[GuildTriggerWithSecret] | None = None
+    #: The addresses it comes with that could not be made, each with why and how to add it: the guild was made all the same.
+    triggers_not_made: list[GuildTriggerNotMade] | None = None
+
+
+@dataclass
+class GuildTriggerNotMade:
+    """An address a ready-made guild comes with that could not be made at its create, with why and how to add it."""
+
+    name: str
+    to_role: str
+    message: str
+
+
+@dataclass
 class GuildProblem:
     """One thing a create would refuse a planned guild for: the field it is about (name, roles[1].postsTo, templates[0]), and the code a create would answer."""
 
@@ -406,6 +426,16 @@ class PlannedGuild:
     roles: list[GuildRole]
     form: list[GuildFormField]
     templates: list[PlannedGuildTemplate]
+    #: For a ready-made guild that comes with them: the addresses for events from outside a create would make. Their secrets come with the create, once.
+    triggers: list[PlannedGuildTrigger] | None = None
+
+
+@dataclass
+class PlannedGuildTrigger:
+    """An address for events from outside that a create of a ready-made guild would make, to a role."""
+
+    name: str
+    to_role: str
 
 
 @dataclass

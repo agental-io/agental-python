@@ -139,6 +139,9 @@ def test_every_model_names_the_fields_the_api_answers_with() -> None:
     # A key as it is made is a key with its secret, which the document says in two parts.
     key, secret = schemas["CreatedApiKey"]["allOf"]
     found += differences(models.CreatedApiKey, {"properties": {**resolved(key, schemas)["properties"], **secret["properties"]}}, schemas, "CreatedApiKey")
+    # So is a guild as a create answers it: a guild, with the addresses a ready-made one came with.
+    guild, made = schemas["CreatedGuild"]["allOf"]
+    found += differences(models.CreatedGuild, {"properties": {**resolved(guild, schemas)["properties"], **made["properties"]}}, schemas, "CreatedGuild")
     assert found == []
 
 
