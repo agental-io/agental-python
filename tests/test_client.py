@@ -1884,6 +1884,19 @@ def test_a_role_is_served_by_claude_haiku_in_one_call_and_its_runner_taken_away_
     assert json.loads(script.sent[0].content) == {"agent": "claude", "templateName": "guild-review", "model": "haiku"}
 
 
+def test_a_roles_monthly_cap_is_sent_when_given_none_takes_it_away_and_it_is_read_with_what_was_spent() -> None:
+    runner = {"agent": "claude", "model": "haiku", "templateId": "tpl_1", "monthlyCapMicros": 20_000_000, "spentThisMonthMicros": 1_500_000}
+    guild = {"id": "gld_1", "name": "shop", "brief": "", "roles": [{"name": "reviewer", "seats": 1, "onDelete": "keep", "runner": runner}], "form": [], "templates": [], "createdAt": "t", "updatedAt": "t"}
+    agental, script = scripted(answer(200, guild), answer(200, guild))
+    served = agental.guilds.set_runner("shop", "reviewer", agent="claude", template_id="tpl_1", monthly_cap_micros=20_000_000).roles[0].runner
+    assert served is not None and (served.monthly_cap_micros, served.spent_this_month_micros) == (20_000_000, 1_500_000)
+    agental.guilds.set_runner("shop", "reviewer", agent="claude", template_id="tpl_1", monthly_cap_micros=None)
+    assert [json.loads(one.content) for one in script.sent] == [
+        {"agent": "claude", "templateId": "tpl_1", "monthlyCapMicros": 20_000_000},
+        {"agent": "claude", "templateId": "tpl_1", "monthlyCapMicros": None},
+    ]
+
+
 def test_a_guild_is_made_attached_joined_listed_left_and_handed_over_by_calls_of_their_own() -> None:
     guild = {"id": "gld_1", "name": "marketing", "brief": "", "roles": [{"name": "reviewer", "seats": 2, "onDelete": "release"}], "form": [], "templates": [], "paused": None, "createdAt": "t", "updatedAt": "t"}
     member = {"id": "gmb_1", "name": "Atlas", "role": "reviewer", "answers": {}, "holder": "sandbox", "sandboxId": "sbx_1", "joinedAt": "t"}
@@ -3003,6 +3016,19 @@ def test_an_organizations_sign_in_rules_are_read_and_two_factor_is_required_of_e
     assert (script.sent[0].method, script.sent[0].url.path) == ("GET", "/v1/organizations/org_acme/sign-in-rules")
     assert agental.organizations.require_two_factor("org_acme").require_two_factor is True
     assert (script.sent[1].method, script.sent[1].url.path, script.body(1)) == ("PUT", "/v1/organizations/org_acme/sign-in-rules", {"requireTwoFactor": True})
+
+
+def test_two_factor_is_required_with_seven_days_notice_and_the_answer_says_the_day_it_starts() -> None:
+    agental, script = scripted(answer(200, {"requireTwoFactor": True, "startsAt": "2026-12-16T09:00:00.000Z"}))
+    rules = agental.organizations.require_two_factor("org_acme", notice=True)
+    assert (rules.require_two_factor, rules.starts_at) == (True, "2026-12-16T09:00:00.000Z")
+    assert script.body(0) == {"requireTwoFactor": True, "notice": True}
+
+
+def test_notice_false_ends_a_notice_that_runs_and_is_sent_only_when_asked() -> None:
+    agental, script = scripted(answer(200, {"requireTwoFactor": True, "startsAt": None}))
+    assert agental.organizations.require_two_factor("org_acme", notice=False).starts_at is None
+    assert script.body(0) == {"requireTwoFactor": True, "notice": False}
 
 
 def job_run(**changes: Any) -> dict[str, Any]:

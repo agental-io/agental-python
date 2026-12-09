@@ -293,6 +293,10 @@ class GuildRunner:
     model: str | None
     #: None to a key held to some sandboxes or templates.
     template_id: str | None
+    #: The most the role's sandboxes may cost in a billing month, in micro-dollars; None for no cap (BILL-GUILD-1).
+    monthly_cap_micros: int | None = None
+    #: What they cost this billing month so far, in micro-dollars; None without a cap.
+    spent_this_month_micros: int | None = None
 
 
 @dataclass
@@ -1859,6 +1863,8 @@ class Organization:
     members_allowed: bool
     #: Whether it requires two-factor sign-in of everyone in it.
     require_two_factor: bool
+    #: When that starts to hold, while the seven days' notice given with it runs. None once it holds, and when nothing is required.
+    two_factor_starts_at: str | None = None
 
 
 @dataclass
@@ -1872,6 +1878,8 @@ class Team:
     role: TeamRole
     #: Whether it requires two-factor sign-in of everyone in it.
     require_two_factor: bool
+    #: When that starts to hold, while the seven days' notice given with it runs. None once it holds, and when nothing is required.
+    two_factor_starts_at: str | None = None
 
 
 @dataclass
@@ -1892,8 +1900,10 @@ class Member:
 class SignInRules:
     """How an organization's members must sign in to reach it."""
 
-    #: Whether everyone in it, its owners included, must have two-factor sign-in on to reach it.
+    #: Whether everyone in it, its owners included, must have two-factor sign-in on to use it signed in.
     require_two_factor: bool
+    #: When the requirement starts to hold, while the seven days' notice given with it runs: until then nobody is refused. None once it holds, and when nothing is required.
+    starts_at: str | None = None
 
 
 @dataclass
@@ -1931,7 +1941,7 @@ class BrowserState:
 
 @dataclass
 class DesktopRegion:
-    """A part of a desktop's screen, in pixels of the screen."""
+    """A part of a desktop's screen, in the screen's points."""
 
     x: int
     y: int

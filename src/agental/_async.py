@@ -657,7 +657,7 @@ class AsyncDesktop:
     async def tree(self, *, window: str | None = None, query: str | None = None, limit: int | None = None) -> DesktopTree:
         """What is on the screen as its programs tell it: each window, and its buttons, fields, menus and texts.
 
-        Each element has its role, name, states and bounds in screen pixels, the ones click
+        Each element has its role, name, states and bounds in the screen's points, the ones click
         takes. window keeps the windows whose title or program holds it, query the elements
         whose name or role does, and limit says how many elements at most, 300 unless given.
         It holds the desktop's own programs; a page in the browser is not in it. It changes nothing.
@@ -1713,14 +1713,30 @@ class AsyncGuilds:
             body["form"] = list(form)
         return build(Guild, await self._http.run(_core.one(Call("PATCH", f"/v1/guilds/{quote(name, safe='')}", body=body, replay=True))))
 
-    async def set_runner(self, name: str, role: str, *, agent: str, model: str | None = None, template_id: str | None = None, template_name: str | None = None) -> Guild:
+    async def set_runner(
+        self,
+        name: str,
+        role: str,
+        *,
+        agent: str,
+        model: str | None = None,
+        template_id: str | None = None,
+        template_name: str | None = None,
+        monthly_cap_micros: int | None = _UNSET,
+    ) -> Guild:
         """Sets what serves one role: a coding agent, the model it runs on, and the template whose sandboxes run it, by template_id or template_name.
 
         The agent reaches its vendor by that template's own choice for it (subscription or API key)::
 
-            await agental.guilds.set_runner("shop", "reviewer", agent="claude", model="haiku", template_name="guild-review")
+            await agental.guilds.set_runner("shop", "reviewer", agent="claude", model="haiku", template_name="guild-review", monthly_cap_micros=20_000_000)
+
+        monthly_cap_micros caps what the role's sandboxes cost in a billing month ($20 is 20_000_000): at the cap, requests
+        to the role wait for the next month or a higher cap. Left out, the role keeps its cap; None takes it away. It counts
+        agental's charges, not model tokens on your own key, and a run going finishes: it is not a ceiling.
         """
         body: dict[str, Any] = {"agent": agent}
+        if monthly_cap_micros is not _UNSET:
+            body["monthlyCapMicros"] = monthly_cap_micros
         if template_id is not None:
             body["templateId"] = template_id
         if template_name is not None:
@@ -4336,14 +4352,19 @@ class AsyncOrganizations:
         """How an organization's members must sign in to reach it. Every member reads it."""
         return build(SignInRules, await self._http.run(_core.one(Call("GET", f"{self._path(organization_id)}/sign-in-rules", replay=True))))
 
-    async def require_two_factor(self, organization_id: str) -> SignInRules:
+    async def require_two_factor(self, organization_id: str, *, notice: bool | None = None) -> SignInRules:
         """Requires two-factor sign-in of everyone in the organization.
 
         From the next request, anyone in it whose account has it off, an owner included, is refused there while signed
         in, with 403 two_factor_required, until they turn it on. API keys and what is running are not held. Only an owner
         does, and one whose own account has two-factor on. A key cannot stop requiring it: an owner does, signed in, with a code.
+
+        With notice, it starts seven days from now, at the answer's starts_at: those without two-factor are emailed now
+        and reminded a day before, and nobody is refused until then. With notice False while a notice runs, it starts at
+        once; left as None, a running notice is left as it is. The day is never moved later.
         """
-        call = Call("PUT", f"{self._path(organization_id)}/sign-in-rules", body={"requireTwoFactor": True}, replay=True)
+        body: dict[str, Any] = {"requireTwoFactor": True} if notice is None else {"requireTwoFactor": True, "notice": notice}
+        call = Call("PUT", f"{self._path(organization_id)}/sign-in-rules", body=body, replay=True)
         return build(SignInRules, await self._http.run(_core.one(call)))
 
     async def members(self, organization_id: str) -> list[Member]:
