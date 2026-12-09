@@ -32,6 +32,7 @@ from ._version import __version__
 from .errors import AgentalConnectionError, AgentalError, ApiError
 from .models import (
     AgentChoice,
+    SignInRules,
     Subscription,
     AccountSecret,
     SecretUsers,
@@ -55,6 +56,10 @@ from .models import (
     GuildMailList,
     GuildMember,
     GuildMessage,
+    GuildTrigger,
+    GuildTriggerWithSecret,
+    GuildWait,
+    RefusedGuildCall,
     GuildMessages,
     GuildNotes,
     GuildPlan,
@@ -1650,6 +1655,13 @@ class AsyncGuilds:
 
     def __init__(self, http: _Http) -> None:
         self._http = http
+        #: The guild's addresses on agental.run, for events from outside.
+        self.triggers = AsyncGuildTriggers(http)
+
+    async def calls(self, name: str) -> builtins.list[RefusedGuildCall]:
+        """The calls of the guild's addresses refused in the last 7 days, the latest first, with why."""
+        body = await self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/calls", replay=True)))
+        return [build(RefusedGuildCall, call) for call in body.get("calls", [])]
 
     async def create(self, name: str, roles: Sequence[Mapping[str, Any]], *, brief: str | None = None, form: Sequence[Mapping[str, Any]] | None = None) -> Guild:
         """Makes a guild: roles as {"name", "seats"?, "onDelete"?}, a form as {"key", "label", "kind", "choices"?, "required"?}. A key with guild.write."""
@@ -1792,11 +1804,17 @@ class AsyncGuilds:
         answers: str | None = None,
         retry_key: str | None = None,
         channel: str | None = None,
+        waits_for: GuildWait | None = None,
     ) -> GuildMessage:
         """Posts a message, in general unless channel says: to everyone, to identities (to), or to a role (to_role).
 
         An agent sends as_, the identity it holds; a person or a key that may change guilds leaves it out. request makes it
         a request, open until answered; answers closes the request it names. A retry_key makes a post sent again post nothing more.
+        A request to no one with waits_for waits on an event from outside: the guild's address called with its subject
+        answers it, and wakes the asker::
+
+            await agental.guilds.post("shop", "Wake me when CI on #12 ends.", as_=me.id, request=True,
+                                      waits_for=GuildWait(subject="github:acme/shop#12", event="workflow_run.completed"))
         """
         body: dict[str, Any] = {"text": text}
         if as_ is not None:
@@ -1811,6 +1829,8 @@ class AsyncGuilds:
             body["answers"] = answers
         if retry_key is not None:
             body["retryKey"] = retry_key
+        if waits_for is not None:
+            body["waitsFor"] = {"subject": waits_for.subject, **({} if waits_for.event is None else {"event": waits_for.event})}
         call = Call("POST", f"{self._channel(name, channel)}/messages", body=body, replay=retry_key is not None)
         return build(GuildMessage, await self._http.run(_core.one(call)))
 
@@ -3431,6 +3451,89 @@ class AsyncJobs:
         return build(JobUsage, await self._http.run(_core.one(Call("GET", "/v1/usage/jobs", query=query, replay=True))))
 
 
+class AsyncGuildTriggers:
+    """A guild's addresses on agental.run (docs/guilds.md, Events from outside).
+
+    A POST to an address's url posts what a sender says into the guild: a request to the address's role, or the answer to
+    a request waiting on its subject, which wakes the asker. A caller sends the secret as Authorization: Bearer, or signs the
+    body as GitHub (X-Hub-Signature-256), Stripe (Stripe-Signature) or any sender of an HMAC-SHA256 header does; an address
+    signed as GitHub or Stripe reads their own payloads. Each takes the guild's name, and the address's id or name::
+
+        made = await agental.guilds.triggers.create("shop", "ci", to_role="builder", signature="github", events=["workflow_run.completed"])
+    """
+
+    def __init__(self, http: _Http) -> None:
+        self._http = http
+
+    @staticmethod
+    def _path(name: str, trigger: str | None = None) -> str:
+        path = f"/v1/guilds/{quote(name, safe='')}/triggers"
+        return path if trigger is None else f"{path}/{quote(trigger, safe='')}"
+
+    async def list(self, name: str) -> builtins.list[GuildTrigger]:
+        """The guild's addresses, oldest first. Their secrets are never shown again."""
+        body = await self._http.run(_core.one(Call("GET", self._path(name), replay=True)))
+        return [build(GuildTrigger, trigger) for trigger in body.get("triggers", [])]
+
+    async def create(
+        self,
+        name: str,
+        trigger: str,
+        *,
+        to_role: str,
+        channel: str | None = None,
+        signature: Literal["bearer", "github", "stripe", "hmac-sha256"] | None = None,
+        header: str | None = None,
+        rate_per_minute: int | None = None,
+        signing_secret: str | None = None,
+        events: Sequence[str] | None = None,
+    ) -> GuildTriggerWithSecret:
+        """Gives the guild an address named trigger, and answers it with its secret, which is shown this once: keep it.
+
+        Its requests go to to_role, in channel general unless given. signature is bearer unless given; github, stripe, or
+        hmac-sha256, whose header is X-Signature unless given. rate_per_minute is 10 unless given, 60 at most. events are
+        the events it takes, as pull_request or workflow_run.completed; every one unless given. A key with guild.write.
+        """
+        body: dict[str, Any] = {"name": trigger, "toRole": to_role}
+        for key, value in {"channel": channel, "signature": signature, "header": header, "ratePerMinute": rate_per_minute, "signingSecret": signing_secret}.items():
+            if value is not None:
+                body[key] = value
+        if events is not None:
+            body["events"] = builtins.list(events)
+        return build(GuildTriggerWithSecret, await self._http.run(_core.one(Call("POST", self._path(name), body=body))))
+
+    async def update(
+        self,
+        name: str,
+        trigger: str,
+        *,
+        to_role: str | None = None,
+        channel: str | None = None,
+        rate_per_minute: int | None = None,
+        signing_secret: str | None = None,
+        events: Sequence[str] | None = None,
+        every_event: bool = False,
+    ) -> GuildTrigger:
+        """Changes where an address posts, how often it may be called, the secret a sender signs with where it makes its own
+        (Stripe's whsec_...), and which events it takes; every_event takes them all again. Its address and its secret stay."""
+        if events is not None and every_event:
+            raise ValueError("events and every_event cannot be given together.")
+        body: dict[str, Any] = {key: value for key, value in {"toRole": to_role, "channel": channel, "ratePerMinute": rate_per_minute, "signingSecret": signing_secret}.items() if value is not None}
+        if events is not None:
+            body["events"] = builtins.list(events)
+        if every_event:
+            body["events"] = None
+        return build(GuildTrigger, await self._http.run(_core.one(Call("PATCH", self._path(name, trigger), body=body, replay=True))))
+
+    async def rotate(self, name: str, trigger: str) -> GuildTriggerWithSecret:
+        """Gives an address a new secret, at once: the old one no longer calls it. Its address stays. Answers the new secret, shown this once."""
+        return build(GuildTriggerWithSecret, await self._http.run(_core.one(Call("POST", f"{self._path(name, trigger)}/rotate"))))
+
+    async def delete(self, name: str, trigger: str) -> None:
+        """Deletes an address: calling it posts nothing more."""
+        await self._http.run(_core.one(Call("DELETE", self._path(name, trigger), replay=True)))
+
+
 class AsyncJobTriggers:
     """A job's HTTP addresses. A POST to a trigger's url starts a run of its job, from anywhere, with no API key.
 
@@ -4228,6 +4331,20 @@ class AsyncOrganizations:
     async def rename(self, organization_id: str, name: str) -> Team:
         """Renames a team. Only an owner does."""
         return build(Team, await self._http.run(_core.one(Call("PATCH", self._path(organization_id), body={"name": name}, replay=True))))
+
+    async def sign_in_rules(self, organization_id: str) -> SignInRules:
+        """How an organization's members must sign in to reach it. Every member reads it."""
+        return build(SignInRules, await self._http.run(_core.one(Call("GET", f"{self._path(organization_id)}/sign-in-rules", replay=True))))
+
+    async def require_two_factor(self, organization_id: str) -> SignInRules:
+        """Requires two-factor sign-in of everyone in the organization.
+
+        From the next request, anyone in it whose account has it off, an owner included, is refused there while signed
+        in, with 403 two_factor_required, until they turn it on. API keys and what is running are not held. Only an owner
+        does, and one whose own account has two-factor on. A key cannot stop requiring it: an owner does, signed in, with a code.
+        """
+        call = Call("PUT", f"{self._path(organization_id)}/sign-in-rules", body={"requireTwoFactor": True}, replay=True)
+        return build(SignInRules, await self._http.run(_core.one(call)))
 
     async def members(self, organization_id: str) -> list[Member]:
         """A team's members, the earliest first. Every member reads them."""

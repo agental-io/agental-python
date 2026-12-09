@@ -37,7 +37,7 @@ from agental import (
     SendEmailAttachment,
     verify_webhook,
 )
-from agental import Spot
+from agental import GuildWait, Spot
 from agental import __version__ as agental_version
 from agental.models import json_of
 
@@ -2997,6 +2997,14 @@ def test_a_teams_members_and_invites_are_read_and_changed_through_organizations(
     assert (script.sent[9].method, script.sent[9].url.path) == ("DELETE", "/v1/invites/inv_1")
 
 
+def test_an_organizations_sign_in_rules_are_read_and_two_factor_is_required_of_everyone_in_it() -> None:
+    agental, script = scripted(answer(200, {"requireTwoFactor": False}), answer(200, {"requireTwoFactor": True}))
+    assert agental.organizations.sign_in_rules("org_acme").require_two_factor is False
+    assert (script.sent[0].method, script.sent[0].url.path) == ("GET", "/v1/organizations/org_acme/sign-in-rules")
+    assert agental.organizations.require_two_factor("org_acme").require_two_factor is True
+    assert (script.sent[1].method, script.sent[1].url.path, script.body(1)) == ("PUT", "/v1/organizations/org_acme/sign-in-rules", {"requireTwoFactor": True})
+
+
 def job_run(**changes: Any) -> dict[str, Any]:
     return {
         "id": "run_1", "jobId": "job_1", "jobName": "scrape", "sandboxId": ID, "dueAt": "2026-11-03T16:00:00.000Z", "startedAt": None, "finishedAt": None,
@@ -3676,3 +3684,59 @@ def test_a_size_made_is_not_sent_again_after_a_failing_host() -> None:
     with pytest.raises(ApiError, match="host_error"):
         agental.create_size("build-64", vcpus=16, memory_gb=64, disk_gb=200)
     assert len(script.sent) == 1
+
+
+def test_a_guilds_addresses_are_made_listed_changed_rotated_and_deleted_and_a_request_waits_on_an_event_from_outside() -> None:
+    trigger = {
+        "id": "gtr_1",
+        "name": "ci",
+        "toRole": "builder",
+        "channel": "general",
+        "url": "https://agental.run/gtr_1",
+        "signature": "github",
+        "header": None,
+        "ratePerMinute": 10,
+        "signingSecretSet": False,
+        "events": ["workflow_run.completed"],
+        "createdAt": "2026-12-08T10:00:00.000Z",
+        "rotatedAt": None,
+    }
+    message = {
+        "id": "gms_1",
+        "seq": 1,
+        "channel": "general",
+        "from": {"kind": "member", "memberId": "gmb_1", "name": "Atlas", "via": None},
+        "to": None,
+        "toRole": None,
+        "text": "Wake me when CI on #12 ends.",
+        "createdAt": "2026-12-08T10:00:00.000Z",
+        "kind": "request",
+        "answers": None,
+        "request": {"open": True, "claimedBy": None, "claimedUntil": None, "closedReason": None, "answerId": None, "answerReceivedAt": None},
+        "waitsFor": {"subject": "github:acme/shop#12", "event": "workflow_run.completed"},
+    }
+    agental, script = scripted(
+        answer(201, {"trigger": trigger, "secret": "gts_first"}),
+        answer(200, {"triggers": [trigger]}),
+        answer(200, {**trigger, "events": None}),
+        answer(200, {"trigger": trigger, "secret": "gts_second"}),
+        answer(204),
+        answer(200, {"calls": [{"id": "call_1", "triggerId": "gtr_1", "at": "2026-12-08T10:05:00.000Z", "status": 401, "reason": "no X-Hub-Signature-256 header was sent", "from": "203.0.113.9"}]}),
+        answer(201, message),
+    )
+
+    made = agental.guilds.triggers.create("shop", "ci", to_role="builder", signature="github", events=["workflow_run.completed"])
+    assert (made.secret, made.trigger.events) == ("gts_first", ["workflow_run.completed"])
+    assert (script.sent[0].method, script.sent[0].url.path, script.body(0)) == ("POST", "/v1/guilds/shop/triggers", {"name": "ci", "toRole": "builder", "signature": "github", "events": ["workflow_run.completed"]})
+    assert agental.guilds.triggers.list("shop")[0].url == "https://agental.run/gtr_1"
+    assert agental.guilds.triggers.update("shop", "ci", every_event=True).events is None
+    assert (script.sent[2].method, script.sent[2].url.path, script.body(2)) == ("PATCH", "/v1/guilds/shop/triggers/ci", {"events": None})
+    assert agental.guilds.triggers.rotate("shop", "ci").secret == "gts_second"
+    assert (script.sent[3].method, script.sent[3].url.path) == ("POST", "/v1/guilds/shop/triggers/ci/rotate")
+    agental.guilds.triggers.delete("shop", "ci")
+    assert (script.sent[4].method, script.sent[4].url.path) == ("DELETE", "/v1/guilds/shop/triggers/ci")
+    refused = agental.guilds.calls("shop")
+    assert (refused[0].status, refused[0].trigger_id, refused[0].from_) == (401, "gtr_1", "203.0.113.9")
+    posted = agental.guilds.post("shop", "Wake me when CI on #12 ends.", as_="gmb_1", request=True, waits_for=GuildWait(subject="github:acme/shop#12", event="workflow_run.completed"))
+    assert posted.waits_for == GuildWait(subject="github:acme/shop#12", event="workflow_run.completed")
+    assert script.body(6) == {"text": "Wake me when CI on #12 ends.", "as": "gmb_1", "request": True, "waitsFor": {"subject": "github:acme/shop#12", "event": "workflow_run.completed"}}
