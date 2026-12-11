@@ -1549,7 +1549,10 @@ def test_billing_is_read_and_a_top_up_or_a_plan_is_bought_by_the_checkout_call_w
         "tiers": [
             {"id": "free", "dollarsPerMonth": 0, "includedMicros": 0, "runningUnits": 20, "freeBurstUnits": 20, "sizes": ["tiny", "small"]},
             {"id": "plan100", "dollarsPerMonth": 100, "includedMicros": 100_000_000, "sandboxesAtOnce": 100, "sizes": ["tiny", "small", "medium"], "burst": {"tier": 1, "perQuarterMb": 16384, "perHourMb": 49152}},
+            # As plans v2 sends a plan: who it takes, whether it is sold, and how it is billed.
+            {"id": "business", "dollarsPerMonth": 500, "includedMicros": 0, "runningUnits": 2000, "freeBurstUnits": 6000, "sizes": ["tiny", "small"], "people": None, "forSale": True, "billing": "postpaid", "usageFeePercent": 10, "minimumFeeMicros": 500_000_000},
         ],
+        "storage": {"stoppedPercent": 0, "freeSnapshots": 10, "snapshotMicrosPerHour": 2329, "stoppedMicrosPerGbMonth": 50_000, "stoppedFreeDays": 14, "bucketMicrosPerGbMonth": 20_000},
         # One as an API older than the bonus sends it, and one with it.
         "topUps": [{"id": "topup50", "dollars": 50, "micros": 50_000_000}, {"id": "topup500", "dollars": 500, "micros": 537_000_000, "bonusMicros": 37_000_000, "bonusPercent": 7.4}],
         "topUpRange": {"minDollars": 15, "maxDollars": 100_000},
@@ -1574,6 +1577,10 @@ def test_billing_is_read_and_a_top_up_or_a_plan_is_bought_by_the_checkout_call_w
     assert (listed.plans[0].list_price_micros_per_hour, listed.free.plan_id, listed.free.allowance_micros, listed.free.unpaid_units) == (18000, "free", 5_000_000, 2)
     assert (listed.tiers[0].id, listed.tiers[0].dollars_per_month, listed.tiers[0].sizes) == ("free", 0, ["tiny", "small"])
     assert not hasattr(listed.tiers[1], "burst") and not hasattr(listed.tiers[1], "sandboxes_at_once")
+    assert (listed.tiers[1].billing, listed.tiers[1].for_sale, listed.tiers[1].usage_fee_percent) == (None, None, None)
+    business = listed.tiers[2]
+    assert (business.people, business.for_sale, business.billing, business.usage_fee_percent, business.minimum_fee_micros) == (None, True, "postpaid", 10, 500_000_000)
+    assert listed.storage is not None and listed.storage.bucket_micros_per_gb_month == 20_000
     assert (script.sent[0].method, script.sent[0].url.path) == ("GET", "/v1/billing/plans")
     read = agental.billing()
     assert read.plan is not None and read.plan.included_micros == 500_000_000
@@ -1587,10 +1594,10 @@ def test_billing_is_read_and_a_top_up_or_a_plan_is_bought_by_the_checkout_call_w
     assert (script.sent[2].method, script.sent[2].url.path, script.body(2)) == ("POST", "/v1/billing/checkout", {"topUp": 777})
     # A checkout whose answer is lost is not sent again: a plan change is made at once.
     with pytest.raises(AgentalConnectionError):
-        agental.checkout(plan="plan100")
+        agental.checkout(plan="pro")
     assert len(script.sent) == 4
-    assert agental.checkout(plan="plan100").changed is True
-    assert script.body(4) == {"plan": "plan100"}
+    assert agental.checkout(plan="pro").changed is True
+    assert script.body(4) == {"plan": "pro"}
     with pytest.raises(ValueError):
         agental.checkout(plan="plan100", top_up=50)
     with pytest.raises(ValueError):
@@ -1598,6 +1605,32 @@ def test_billing_is_read_and_a_top_up_or_a_plan_is_bought_by_the_checkout_call_w
     with pytest.raises(ValueError):
         agental.checkout()
     assert len(script.sent) == 5
+
+
+def test_billing_on_business_says_what_the_month_billed_after_it_comes_to_so_far() -> None:
+    standing = {
+        "provider": "stripe",
+        "testMode": False,
+        "enforced": True,
+        "status": "active",
+        "plan": {"id": "business", "dollarsPerMonth": 500, "includedMicros": 0, "runningUnits": 2000, "freeBurstUnits": 6000, "sizes": ["tiny", "small"], "people": None, "forSale": True, "billing": "postpaid", "usageFeePercent": 10, "minimumFeeMicros": 500_000_000},
+        "period": {"start": "2026-11-01T00:00:00.000Z", "end": "2026-12-01T00:00:00.000Z"},
+        "free": None,
+        "includedMicros": 0,
+        "usedMicros": 8_000_000_000,
+        "mailMicros": 0,
+        "topUpMicros": 0,
+        "cancelAtPeriodEnd": False,
+        "canRun": True,
+        "reason": None,
+        "postpaid": {"creditsMicros": 40_000_000, "invoicedMicros": 7_960_000_000, "usageFeeMicros": 300_000_000, "totalMicros": 8_260_000_000},
+    }
+    agental, _ = scripted(answer(200, standing), answer(200, {**standing, "postpaid": None}))
+    read = agental.billing()
+    assert read.plan is not None and (read.plan.billing, read.plan.usage_fee_percent) == ("postpaid", 10)
+    assert read.postpaid is not None
+    assert (read.postpaid.credits_micros, read.postpaid.invoiced_micros, read.postpaid.usage_fee_micros, read.postpaid.total_micros) == (40_000_000, 7_960_000_000, 300_000_000, 8_260_000_000)
+    assert agental.billing().postpaid is None
 
 
 def test_on_the_free_plan_billing_says_whether_a_card_is_saved_and_checkout_saves_one() -> None:
@@ -3069,6 +3102,46 @@ def test_a_teams_single_sign_on_is_read_with_the_record_a_waiting_domain_needs_a
     assert (read.callback_url, read.plan.oidc, read.plan.require_sso) == ("https://agental.io/api/auth/sso/callback", True, False)
     # Setup is an owner's, signed in, in the console: the SDK offers no call a key would always be refused.
     assert [name for name in dir(agental.organizations) if "sso" in name] == ["sso"]
+
+
+def test_a_teams_saml_connection_is_read_with_its_certificate_and_agentals_urls_for_the_providers_app() -> None:
+    saml = {
+        "entityId": "https://agental.io/v1/sso/sso_0123456789abcdef/saml-metadata",
+        "acsUrl": "https://agental.io/api/auth/sso/saml2/sp/acs/sso_0123456789abcdef",
+        "metadataUrl": "https://agental.io/v1/sso/sso_0123456789abcdef/saml-metadata",
+    }
+    sso = {
+        "connection": {
+            "id": "sso_0123456789abcdef", "protocol": "saml", "entryPoint": "https://acme.okta.com/app/acme/exk1/sso/saml", "idpEntityId": "http://www.okta.com/exk1",
+            "idpCertificate": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
+            "certificate": {"fingerprintSha256": "AB:CD", "subject": "CN=acme", "validFrom": "2026-01-01T00:00:00.000Z", "validTo": "2029-01-01T00:00:00.000Z"},
+            "createdAt": "2026-12-11T09:00:00.000Z", "updatedAt": "2026-12-11T09:00:00.000Z",
+        },
+        "domains": [],
+        "callbackUrl": "https://agental.io/api/auth/sso/callback",
+        "saml": saml,
+        "plan": {"oidc": True, "saml": True, "scim": True, "requireSso": True},
+    }
+    agental, _ = scripted(answer(200, sso))
+    read = agental.organizations.sso("org_acme")
+    assert read.connection is not None and read.connection.protocol == "saml"
+    assert (read.connection.entry_point, read.connection.idp_entity_id, read.connection.issuer) == ("https://acme.okta.com/app/acme/exk1/sso/saml", "http://www.okta.com/exk1", None)
+    assert read.connection.certificate is not None and read.connection.certificate.valid_to == "2029-01-01T00:00:00.000Z"
+    assert read.saml is not None and read.saml.acs_url == saml["acsUrl"]
+
+
+def test_a_teams_scim_tokens_are_read_with_the_base_url_and_never_a_secret() -> None:
+    scim = {
+        "baseUrl": "https://agental.io/scim/v2",
+        "tokens": [{"id": "scimtok_1", "name": "Okta", "prefix": "scim_AbCd", "createdAt": "2026-12-11T09:00:00.000Z", "createdBy": "usr_1", "createdByName": "Ada", "lastUsedAt": None}],
+    }
+    agental, script = scripted(answer(200, scim))
+    read = agental.organizations.scim_tokens("org_acme")
+    assert (script.sent[0].method, script.sent[0].url.path) == ("GET", "/v1/organizations/org_acme/sso/scim-tokens")
+    assert read.base_url == "https://agental.io/scim/v2"
+    assert (read.tokens[0].name, read.tokens[0].prefix, read.tokens[0].last_used_at) == ("Okta", "scim_AbCd", None)
+    # Making and revoking are an owner's, signed in, in the console: no call a key would always be refused.
+    assert [name for name in dir(agental.organizations) if "scim" in name] == ["scim_tokens"]
 
 
 def job_run(**changes: Any) -> dict[str, Any]:

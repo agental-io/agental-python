@@ -87,13 +87,14 @@ NAMED = {
 
 
 def resolved(schema: dict[str, Any], schemas: dict[str, Any]) -> dict[str, Any]:
-    while "$ref" in schema or "allOf" in schema or "anyOf" in schema:
+    while "$ref" in schema or "allOf" in schema or "anyOf" in schema or "oneOf" in schema:
         if "$ref" in schema:
             schema = schemas[schema["$ref"].rsplit("/", 1)[-1]]
         elif "allOf" in schema:
             schema = schema["allOf"][0]
         else:
-            things = [resolved(each, schemas) for each in schema["anyOf"] if each.get("type") != "null"]
+            # oneOf is a union told apart by a field, as a single sign-on connection by its protocol.
+            things = [resolved(each, schemas) for each in schema.get("anyOf", schema.get("oneOf", [])) if each.get("type") != "null"]
             if len(things) == 1 or not all("properties" in each for each in things):
                 # One thing or null, or a value of one of several types: the first is what a model is held against.
                 schema = things[0]

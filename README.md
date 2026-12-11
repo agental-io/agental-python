@@ -197,8 +197,8 @@ sandbox.files.delete("out", recursive=True)
 ## Stop, start, fork, snapshot
 
 ```python
-sandbox.stop()   # the disk is kept, what was running is not, and it costs 5% of the running price
-sandbox.pause()  # or keep its memory too, at 10%: resume() puts back every process as it was
+sandbox.stop()   # the disk is kept, what was running is not: free for 14 days, then $0.05 a GB a month of what it stores
+sandbox.pause()  # or keep its memory too, priced the same way: resume() puts back every process as it was
 sandbox.resume()
 sandbox.start()  # waits until it is running, also when it has to be brought back from storage
 
@@ -561,24 +561,24 @@ A sandbox has no point for a moment it was stopped at, and its `reading` is then
 billing = agental.billing()
 print(billing.used_micros, billing.top_up_micros)
 
-# What is sold: the plans in tiers, the free one first, the hourly price of each size in plans, top-ups and their bonus, and the free plan's monthly allowance.
+# What is sold: the plans in tiers, the free one first, the hourly price of each size in plans, top-ups, and the free plan's monthly allowance.
 prices = agental.prices()
 for plan in prices.tiers:
     print(plan.id, plan.dollars_per_month, plan.sizes)
 
-# On the free plan, save a card first: nothing is charged, and the account is given $10 of credit once.
+# On the free plan, save a card first: nothing is charged, and each month's first $5 of use is free.
 card_page = agental.checkout(card=True).url
 
-# Start paying $500 for $537 of credits. A person pays at url: nothing is charged before.
+# Buy $500 of credits. A person pays at url: nothing is charged before.
 url = agental.checkout(top_up=500).url
 
 # When the credits run out, charge the saved card $50 for a top-up, before anything is stopped.
 agental.set_auto_reload(50)
 ```
 
-An account starts on the free plan: nothing a month, and what it runs is paid from credits at the same list prices. It needs a card saved first, charged nothing, and is then given $10 of credit, once an account and once a card; `billing().free` says whether a card is saved (`card_saved`) and whether the account has paid for anything (`paid`). Until a card is saved, a create raises an `ApiError` 402 `billing_required`; once the credits are used, 402 `out_of_credit`, and a top-up ends it. To go back to the free plan from a paid one, cancel it in the billing portal.
+An account starts on the free plan: nothing a month, each month's first $5 of use free (92 hours of a small sandbox), and the rest paid from credits at the same list prices. It needs a card saved first, charged nothing, and the allowance is given once a card; `billing().free` says whether a card is saved (`card_saved`), whether the account has paid for anything (`paid`), and how much of the allowance is used (`allowance_used_micros`). Until a card is saved, a create raises an `ApiError` 402 `billing_required`; once the allowance and the credits are used, 402 `out_of_credit`, and a top-up ends it. To go back to the free plan from a paid one, cancel it in the billing portal.
 
-`used_micros` is the month's usage at list price, spent from the plan's credits first and then from the top-ups, which do not expire. A top-up is any whole number of dollars from $15 to $100,000. From $200 it adds a bonus: 2% at $200, growing evenly on a log scale to 25% at $10,000 and over, so $1,000 adds $1,115. `prices.top_ups` lists what each offered amount adds, and `prices.top_up_bonus` the curve. `checkout(plan="plan100")` starts a plan the same way, or moves an account that has one at once, with `url` None and `changed` True. A checkout whose answer is lost is not sent again.
+`used_micros` is the month's usage at list price, spent from the plan's credits first and then from the top-ups, which do not expire. A top-up is any whole number of dollars from $15 to $100,000, and adds exactly what it costs. `checkout(plan="pro")` or `checkout(plan="business")` starts a plan the same way, or moves an account that has one at once, with `url` None and `changed` True. A checkout whose answer is lost is not sent again.
 
 `set_auto_reload(dollars)` has the card saved at the last purchase charged for a top-up of that much, with tax, when the month's credits and the top-ups run out, and the credits added at once, before any sandbox is stopped: at most three times a day, and not again for a day after a card that would not pay. `set_auto_reload(None)` turns it off, and `billing().auto_reload` says how it is set. It needs a card saved first: `billing().can_auto_reload` says whether it can be set, and the call answers `409 no_card` until then.
 
@@ -592,11 +592,13 @@ details = agental.billing_details().details
 
 `invoices()` gives the account's invoices from the payment provider, newest first, 25 to a page unless `limit` says otherwise: a plan's months, top-ups and auto-reloads, each with its number, state, what it was for, what it came to in millionths, and its page and PDF (`None` for an admin). Pass a page's `next` as `starting_after` for the page after it, or let `all_invoices()` read them all. `card()` gives the card the account pays with now: brand, last four, expiry and wallet, or `None` where none is saved. `billing_details()` gives who the invoices are made out to: the email they go to, the name and address on them and the tax ids, or `None` before the account has bought anything. It is the owner's to read: an admin's call is refused with 403.
 
-The free plan makes tiny and small sandboxes, the $100 plan medium ones too, and the $500 and $2000 plans every size: each plan's `sizes` in `prices().tiers` says which. `prices().plans`, despite its name, is the sizes and what an hour of each costs. A create, fork or template start of a size the plan does not make raises an `ApiError` with the status 402 and the code `size_not_on_plan`, whose message names the plan that makes it. A sandbox made before a change of plan still starts at its own size.
+Three plans are sold, and `prices().tiers` gives each, its numbers from the API. Free costs nothing a month. Pro is $25 a month, all of it back as credits for the month, which do not carry over. Business is a $500 fee a month that includes no credits: its usage is billed after the month, with 10% of the usage past the $500 as a usage fee (burst fees are not counted in the 10%), and nothing stops for want of credit. Each plan's `billing` says which it is, `"prepaid"` or `"postpaid"`, with `usage_fee_percent` and `minimum_fee_micros`; `people` says how many people an organization on it may have (1 on Free, 10 on Pro, `None`, any number, on Business), and `for_sale` whether it may be bought now. Pro adds single sign-on by OIDC; Business adds SAML, SCIM provisioning, SSO required, the audit log and residential egress. Enterprise is by contract: agental.io/enterprise. In a postpaid month `billing().postpaid` says what the month's invoice comes to so far: what the credits paid (`credits_micros`), the usage past them (`invoiced_micros`), the usage fee (`usage_fee_micros`) and the total before tax (`total_micros`); it is `None` in a prepaid month.
+
+The free plan makes tiny and small sandboxes, and Pro and Business every size: each plan's `sizes` in `prices().tiers` says which. `prices().plans`, despite its name, is the sizes and what an hour of each costs. A create, fork or template start of a size the plan does not make raises an `ApiError` with the status 402 and the code `size_not_on_plan`, whose message names the plan that makes it. A sandbox made before a change of plan still starts at its own size.
 
 ## How many you run, and how fast you start them
 
-Each plan runs so many units at once, its running count, and starts three times that for nothing in any 15 minutes, its free starts. A unit is a tiny sandbox's memory: a tiny counts 1, a small 2, a medium 4, a large 8 and an xlarge 16. The free plan runs 40 and starts 120, the $100 plan 200 and 600, the $500 plan 1,200 and 3,600, the $2000 plan 4,000 and 12,000. An account on the free plan runs at most 4 units, two small sandboxes, and starts 12 for nothing, until it has paid for something, a top-up of any size (`limits().now.unpaid`). `prices().tiers` gives each plan's `running_units` and `free_burst_units`, `prices().free.unpaid_units` the free plan's count before it has paid, and `prices().burst_fee` how fees are worked out (`window_minutes`, `free_starts_per_running`, `fee_micros_per_unit`, `default_budget_micros`). Before each start, the units the account started in the 15 minutes before it are counted (a moving window, so a start counts until it is 15 minutes old). Starting more than the free starts is never refused for speed: a start past them pays a burst fee of one hour of a tiny's list price, $0.0135, for each unit over, so one wholly past the line pays one hour of its own size's price (a small $0.027, a large $0.108) and one that straddles it pays only for the units past it.
+Each plan runs so many units at once, its running count, and starts three times that for nothing in any 15 minutes, its free starts. A unit is a tiny sandbox's memory: a tiny counts 1, a small 2, a medium 4, a large 8 and an xlarge 16. The free plan runs 40 and starts 120 (20 small sandboxes at once), Pro 200 and 600 (100 small), Business 2,000 and 6,000 (1,000 small). An account on the free plan runs at most 4 units, two small sandboxes, and starts 12 for nothing, until it has paid for something, a top-up of any size (`limits().now.unpaid`). `prices().tiers` gives each plan's `running_units` and `free_burst_units`, `prices().free.unpaid_units` the free plan's count before it has paid, and `prices().burst_fee` how fees are worked out (`window_minutes`, `free_starts_per_running`, `fee_micros_per_unit`, `default_budget_micros`). Before each start, the units the account started in the 15 minutes before it are counted (a moving window, so a start counts until it is 15 minutes old). Starting more than the free starts is never refused for speed: a start past them pays a burst fee of one hour of a tiny's list price, $0.027, for each unit over, so one wholly past the line pays one hour of its own size's price (a small $0.054, a large $0.216) and one that straddles it pays only for the units past it.
 
 `limits()` says how close the account runs to these limits: `now`, where it stands, and over a range (today, UTC, unless `from_` and `to` say otherwise, 90 days at most) what it ran against its running count, each burst (a stretch when the account was past its free starts, so every start in it paid a fee), what did not start and why, and how fast what started ran.
 

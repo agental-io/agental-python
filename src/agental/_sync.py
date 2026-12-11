@@ -35,6 +35,7 @@ from .models import (
     AuditEntry,
     AuditLogPage,
     SignInRules,
+    ScimTokens,
     Sso,
     Subscription,
     AccountSecret,
@@ -4480,6 +4481,15 @@ class Organizations:
         """
         return build(Sso, self._http.run(_core.one(Call("GET", f"{self._path(organization_id)}/sso", replay=True))))
 
+    def scim_tokens(self, organization_id: str) -> ScimTokens:
+        """A team's SCIM tokens, with the base URL its identity provider is given: each token's name, first characters and
+        last use, never the token itself, which is shown once, when an owner makes it in the console.
+
+        Owners and admins read it, and a key with members.read. There is no method to make or revoke one: an owner signed in
+        does that in the console.
+        """
+        return build(ScimTokens, self._http.run(_core.one(Call("GET", f"{self._path(organization_id)}/sso/scim-tokens", replay=True))))
+
     def members(self, organization_id: str) -> list[Member]:
         """A team's members, the earliest first. Every member reads them."""
         body = self._http.run(_core.one(Call("GET", f"{self._path(organization_id)}/members", replay=True)))
@@ -4627,19 +4637,20 @@ class Agental:
         return build(Policy, self._http.run(_core.one(Call("GET", "/v1/policy", replay=True))))
 
     def prices(self) -> Prices:
-        """What is sold: the list price an hour of each size, the plans, the top-ups and their bonus, and the free plan's terms."""
+        """What is sold: the list price an hour of each size, the plans with how each is billed, the top-ups, and the free plan's terms."""
         return build(Prices, self._http.run(_core.one(Call("GET", "/v1/billing/plans", replay=True))))
 
     def billing(self) -> Billing:
         """Where the account stands, in millionths of a US dollar.
 
         Its plan, the free one included, what it has used this month at list price, what is
-        left of its credits, and whether it may run a sandbox.
+        left of its credits, and whether it may run a sandbox. In a month billed after it,
+        Business's, postpaid says what the month's invoice comes to so far.
         """
         return build(Billing, self._http.run(_core.one(Call("GET", "/v1/billing", replay=True))))
 
     def checkout(
-        self, *, plan: Literal["plan100", "plan500", "plan2000"] | None = None, top_up: int | None = None, card: bool = False
+        self, *, plan: Literal["pro", "business"] | None = None, top_up: int | None = None, card: bool = False
     ) -> Checkout:
         """Starts a purchase, or a card saved, and gives the address of the page, for a person to open.
 
@@ -4647,8 +4658,7 @@ class Agental:
         that does not expire; or card=True, which saves a card for the free plan and charges
         nothing. Once the card is saved, the account has the free plan's monthly allowance, once a card, and
         may run sandboxes; an account with a card saved already raises ApiError 409 card_saved.
-        From $200 a top-up adds a bonus, 2% there and growing to 25% at $10,000: $500 adds
-        $537. prices() says what each adds. An account that already has a plan and asks for
+        A top-up adds exactly what it costs. An account that already has a plan and asks for
         another is moved to it at once: url is None and changed is True. Nothing is charged
         until the person pays. To go back to the free plan, cancel the plan in the billing portal.
         """
@@ -4768,7 +4778,7 @@ class Agental:
     def egress(self) -> EgressAccount:
         """Whether the account may send sandboxes out through residential addresses, and what it still needs.
 
-        missing names what it lacks: "plan" (Fleet or larger), "card" (one saved), "use_case"
+        missing names what it lacks: "plan" (Business or an Enterprise contract), "card" (one saved), "use_case"
         (set_egress_use_case()). With what a GB costs, what it has spent this month, its
         budget, and why its residential connections are refused now, if they are. Amounts
         are millionths of a US dollar.

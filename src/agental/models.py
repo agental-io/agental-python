@@ -746,7 +746,7 @@ class EgressAccount:
     offered: bool
     #: Whether a sandbox of the account may go out residential now: offered, nothing missing, and not refused.
     enabled: bool
-    #: What it still needs: "plan", Fleet ($100 a month) or larger; "card", a card saved; "use_case", set_egress_use_case().
+    #: What it still needs: "plan", the Business plan or an Enterprise contract; "card", a card saved; "use_case", set_egress_use_case().
     missing: list[str]
     #: Set when we refused it residential egress: its sandboxes' residential traffic is refused until we lift it.
     refused: EgressRefusal | None
@@ -1804,7 +1804,7 @@ class SshKey:
 class AuditActor:
     """Who acted: a person, an API key, a sandbox's own token, a guild identity, or agental itself."""
 
-    kind: Literal["user", "key", "sandbox", "guild_member", "agental"]
+    kind: Literal["user", "key", "sandbox", "guild_member", "scim_token", "agental"]
     #: The person's, key's, sandbox's or guild identity's id. None for agental.
     id: str | None
     #: How it was known when it acted: a person's email, a key's name.
@@ -1934,7 +1934,7 @@ class Organization:
     personal: bool
     #: The person's role in it.
     role: TeamRole | None
-    #: Whether its plan lets it have members besides its owners: the $500 and $2000 plans.
+    #: Whether its plan lets it have members besides its owners: Pro, up to 10 people, and Business.
     members_allowed: bool
     #: Whether it requires two-factor sign-in of everyone in it.
     require_two_factor: bool
@@ -1973,21 +1973,55 @@ class Member:
     added_by_sso: bool | None = None
     #: When they last signed in through the team's single sign-on. Told as two_factor is; None otherwise, and when they never did.
     sso_signed_in_at: str | None = None
+    #: Whether the team's identity provider added them by SCIM provisioning. Told as two_factor is.
+    added_by_scim: bool | None = None
+
+
+@dataclass
+class SsoSamlCertificate:
+    """What the identity provider's signing certificate says, read from it: public, as the certificate is."""
+
+    #: Its SHA-256 fingerprint, as AB:CD:…, to check against the provider's.
+    fingerprint_sha256: str
+    subject: str
+    valid_from: str
+    #: When it runs out: nobody signs in through the connection after it, until its new one is saved.
+    valid_to: str
 
 
 @dataclass
 class SsoConnection:
-    """A team's OIDC connection to its identity provider. Never its client secret."""
+    """A team's connection to its identity provider, by OIDC or SAML. Never its client secret.
+
+    An OIDC connection has issuer, client_id and discovery_url; a SAML one has entry_point,
+    idp_entity_id, idp_certificate and certificate. The other protocol's fields are None.
+    """
 
     #: The connection's id, sso_….
     id: str
-    protocol: Literal["oidc"]
-    issuer: str
-    client_id: str
-    #: Where the provider's OpenID configuration is read: the issuer with /.well-known/openid-configuration.
-    discovery_url: str
+    protocol: Literal["oidc", "saml"]
     created_at: str
     updated_at: str
+    issuer: str | None = None
+    client_id: str | None = None
+    #: Where the provider's OpenID configuration is read: the issuer with /.well-known/openid-configuration.
+    discovery_url: str | None = None
+    #: SAML: the provider's single sign-on URL, where agental sends people to sign in.
+    entry_point: str | None = None
+    #: SAML: the provider's entity ID, the Issuer of its assertions.
+    idp_entity_id: str | None = None
+    #: SAML: the provider's signing certificate, PEM.
+    idp_certificate: str | None = None
+    certificate: SsoSamlCertificate | None = None
+
+
+@dataclass
+class SsoSamlServiceProvider:
+    """agental's side of a SAML connection, to give the provider's app: the same before a connection is saved."""
+
+    entity_id: str
+    acs_url: str
+    metadata_url: str
 
 
 @dataclass
@@ -2021,7 +2055,7 @@ class SsoPlan:
 
 @dataclass
 class Sso:
-    """A team's single sign-on: its connection, its domains, the redirect URI for the provider's app, and what its plan includes."""
+    """A team's single sign-on: its connection, its domains, the URLs for the provider's app, and what its plan includes."""
 
     #: The connection to its identity provider, or None while there is none.
     connection: SsoConnection | None
@@ -2029,6 +2063,33 @@ class Sso:
     #: The redirect URI to give the app at the identity provider: the same for every connection.
     callback_url: str
     plan: SsoPlan
+    #: agental's entity ID, ACS URL and metadata URL, for a SAML connection's app at the provider.
+    saml: SsoSamlServiceProvider | None = None
+
+
+@dataclass
+class ScimToken:
+    """One of a team's SCIM tokens: never the token itself, which is shown once, when it is made in the console."""
+
+    #: The token's id, scimtok_….
+    id: str
+    name: str
+    #: Its first characters, as scim_AbCd, to tell it apart in the provider's settings.
+    prefix: str
+    created_at: str
+    #: Who made it, and their name or address: None once their account is gone.
+    created_by: str | None
+    created_by_name: str | None
+    #: When the identity provider last used it, to the minute; None when it never did.
+    last_used_at: str | None
+
+
+@dataclass
+class ScimTokens:
+    """A team's SCIM tokens, and the base URL its identity provider sends SCIM to."""
+
+    base_url: str
+    tokens: list[ScimToken]
 
 
 @dataclass
@@ -3555,8 +3616,10 @@ class SizePrice:
 class Plan:
     """A plan: what it costs a month, the credits it includes, which sizes it makes, how many it runs at once and how fast it starts them.
 
-    The first, "free", costs nothing and includes nothing: what it runs is paid from credits, its
-    one credit for a card saved and top-ups. See Prices.free.
+    The first, "free", costs nothing and includes nothing: each month's use is free up to its allowance, once a
+    card, and the rest is paid from top-ups. See Prices.free. "pro" includes its price as credits and is
+    prepaid. "business" is a fee that includes none: it is postpaid, its usage billed after the month with
+    usage_fee_percent of it past minimum_fee_micros, burst fees not counted.
 
     Counts are in units: a tiny sandbox is 1, a small 2, a medium 4, a large 8, an xlarge 16. A create, fork or
     start past running_units raises an ApiError 429 running_limit_reached. Starting more than
@@ -3574,6 +3637,20 @@ class Plan:
     running_units: int | None = None
     #: Units the plan starts for nothing in any 15 minutes. None from an API older than it.
     free_burst_units: int | None = None
+    #: How many people an organization on it may have, its owners, members and open invites together: 1 on Free,
+    #: 10 on Pro. None for any number (Business), or from an API older than plans v2, whose billing is None too.
+    people: int | None = None
+    #: Whether it may be bought now. None from an API older than it.
+    for_sale: bool | None = None
+    #: How its usage is paid: "prepaid", from credits, what runs stopping when they run out; or "postpaid", invoiced
+    #: after the month past the credits the account holds, nothing stopping for want of credit. None from an API older than it.
+    billing: str | None = None
+    #: A postpaid plan's usage fee, in percent of the month's usage, where it comes to more than minimum_fee_micros:
+    #: 10 on Business, so $8,000 of usage adds $300. 0 on a prepaid plan. None from an API older than it.
+    usage_fee_percent: float | None = None
+    #: The least a postpaid plan's fee comes to in a month, its price, charged in advance: 500,000,000 on Business.
+    #: 0 on a prepaid plan. None from an API older than it.
+    minimum_fee_micros: int | None = None
 
 
 @dataclass
@@ -3596,16 +3673,16 @@ class BurstFee:
 
 @dataclass
 class TopUp:
-    """Credits bought once, on any plan, the free one included. From $200 it adds a bonus. It does not expire."""
+    """Credits bought once, on any plan, the free one included: it adds exactly what it costs, and does not expire."""
 
     id: str
     #: What it costs, in whole US dollars.
     dollars: int
-    #: The credits it adds: what it costs and the bonus.
+    #: The credits it adds: what it costs.
     micros: int
-    #: The part of micros that is the bonus. None from an API older than it.
+    #: Deprecated: top-ups add no bonus. Always 0, or None from an older API.
     bonus_micros: int | None = None
-    #: The bonus as a share of what it costs, to one place: 7.4 for $537 bought for $500. None from an API older than it.
+    #: Deprecated: top-ups add no bonus. Always 0, or None from an older API.
     bonus_percent: float | None = None
 
 
@@ -3619,7 +3696,7 @@ class TopUpRange:
 
 @dataclass
 class TopUpBonus:
-    """None below from_dollars, from_percent there, rising evenly on a log scale to to_percent at to_dollars, and to_percent from there on."""
+    """Deprecated: top-ups add no bonus, and from_percent and to_percent are always 0. Sent for clients that read it."""
 
     from_dollars: int
     from_percent: float
@@ -3637,8 +3714,8 @@ class FreePlan:
 
     #: The free plan's id among the tiers: "free".
     plan_id: str
-    #: What each month's use is free up to, in millionths of a US dollar: 5,000,000 is 185 small hours,
-    #: 370 tiny hours or 11,100 CI minutes on small. It does not carry over.
+    #: What each month's use is free up to, in millionths of a US dollar: 5,000,000 is 92 small hours,
+    #: 185 tiny hours or 5,550 CI minutes on small. It does not carry over.
     allowance_micros: int
     #: Small sandboxes it runs and starts at once, at most, until the account has paid for something, a top-up
     #: of any size; then the plan's running_units. A tiny counts half.
@@ -3647,7 +3724,7 @@ class FreePlan:
 
 @dataclass
 class StoragePrices:
-    """What a stopped sandbox and snapshots past the free ones cost, by the second."""
+    """What a stopped sandbox, snapshots past the free ones and buckets cost, by the second."""
 
     #: Retired, 0: a stopped sandbox is free for stopped_free_days, then priced by what it stores at stopped_micros_per_gb_month.
     stopped_percent: float
@@ -3663,11 +3740,13 @@ class StoragePrices:
     stopped_free_days: int | None = None
     #: How many sandboxes an account that has not paid yet keeps stopped at most: 5. None from an API older than it.
     never_paid_max_stopped_sandboxes: int | None = None
+    #: What a bucket costs for each GB (10^9 bytes) it stores, a month: 20,000 is $0.02. None from an API older than it.
+    bucket_micros_per_gb_month: int | None = None
 
 
 @dataclass
 class Prices:
-    """What is sold: the hourly price of each size (plans), the plans (tiers), the top-ups and their bonus, and the free plan's terms."""
+    """What is sold: the hourly price of each size (plans), the plans (tiers), the top-ups, storage and buckets, and the free plan's terms."""
 
     currency: str
     interval: str
@@ -3679,13 +3758,13 @@ class Prices:
     tiers: list[Plan]
     #: The top-ups offered as a choice. Any other whole number of dollars in top_up_range may be bought too.
     top_ups: list[TopUp]
-    #: The free plan's credit and what it runs at once before the account has paid.
+    #: The free plan's monthly allowance and what it runs at once before the account has paid.
     free: FreePlan
     #: What stopped sandboxes and snapshots cost. None from an API older than it.
     storage: StoragePrices | None = None
-    #: None from an API older than the bonus.
+    #: None from an older API.
     top_up_range: TopUpRange | None = None
-    #: None from an API older than it.
+    #: Deprecated: top-ups add no bonus. None from an API older than it.
     top_up_bonus: TopUpBonus | None = None
     #: What a start past a plan's free starts costs. None from an API older than it.
     burst_fee: BurstFee | None = None
@@ -3726,11 +3805,25 @@ class BillingLapse:
 
 @dataclass
 class BillingSponsored:
-    """An account agental sponsors: it runs on Fleet free of charge until a card is added, which ends it."""
+    """An account agental sponsors: it runs on Pro free of charge until a card is added, which ends it."""
 
     since: str
     #: True while a card cannot be added, because payments are in test mode: it stays sponsored until then.
     card_refused: bool
+
+
+@dataclass
+class BillingPostpaid:
+    """What a month billed after it, Business's, comes to so far. Amounts are millionths of a US dollar."""
+
+    #: What the credits pay of this month's usage so far: the month's own, then the top-ups.
+    credits_micros: int
+    #: This month's usage so far past the credits, invoiced once the month ends.
+    invoiced_micros: int
+    #: The usage fee so far: the plan's usage_fee_percent of the month's usage, past its minimum_fee_micros.
+    usage_fee_micros: int
+    #: What the month's invoice comes to so far, before tax: invoiced_micros and usage_fee_micros.
+    total_micros: int
 
 
 @dataclass
@@ -3756,8 +3849,8 @@ class Billing:
     used_micros: int
     #: The part of used_micros that is mail.
     mail_micros: int
-    #: What is left of the credits bought on top of the plan, and of the free plan's credit. It is used after the
-    #: month's credits, and it does not expire.
+    #: What is left of the credits bought on top of the plan. It is used after the month's credits, or the free
+    #: plan's allowance, and it does not expire.
     top_up_micros: int
     cancel_at_period_end: bool
     can_run: bool
@@ -3769,7 +3862,7 @@ class Billing:
     stopped_micros: int = 0
     #: The part of used_micros that is snapshots past the free ones.
     snapshot_micros: int = 0
-    #: The part of used_micros that is buckets: $0.05 a GB a month of what each stores.
+    #: The part of used_micros that is buckets: $0.02 a GB a month of what each stores.
     bucket_micros: int = 0
     #: What an earlier month ran past its plan and top-ups, taken from this month's credits first.
     carried_micros: int = 0
@@ -3784,9 +3877,12 @@ class Billing:
     can_auto_reload: bool = False
     #: The account's stopped sandboxes: their price, what they store, and the limits until its first top-up. None from an API older than it.
     stopped_storage: StoppedStorage | None = None
-    #: Set while agental sponsors the account: plan is Fleet, included_micros 0, nothing is owed, and plans and
+    #: Set while agental sponsors the account: plan is Pro, included_micros 0, nothing is owed, and plans and
     #: top-ups are refused until a card is added. None where it is not sponsored, or from an API older than it.
     sponsored: BillingSponsored | None = None
+    #: Set in a month billed after it, Business's: what its invoice comes to so far. None in a prepaid month,
+    #: or from an API older than it.
+    postpaid: BillingPostpaid | None = None
 
 
 @dataclass
