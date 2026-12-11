@@ -34,6 +34,8 @@ NAMED = {
     "GuildWait": models.GuildWait,
     "GuildNotes": models.GuildNotes,
     "GuildMember": models.GuildMember,
+    "Sso": models.Sso,
+    "Member": models.Member,
     "GuildTemplate": models.GuildTemplate,
     "GuildRole": models.GuildRole,
     "GuildHandoff": models.GuildHandoff,

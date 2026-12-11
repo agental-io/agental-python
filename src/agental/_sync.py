@@ -32,7 +32,10 @@ from ._version import __version__
 from .errors import AgentalConnectionError, AgentalError, ApiError
 from .models import (
     AgentChoice,
+    AuditEntry,
+    AuditLogPage,
     SignInRules,
+    Sso,
     Subscription,
     AccountSecret,
     SecretUsers,
@@ -1230,6 +1233,56 @@ class AccountSecrets:
 
 #: Every template, new ones too: what an organization SSH key given no templates logs in to.
 EVERY_TEMPLATE = "*"
+
+
+class AuditLog:
+    """The organization's audit log: who did what in it. On Business and Enterprise, read by its
+    owners and admins, and by their API keys with audit.read that reach the whole account. Entries
+    are kept 30 days, and 90 on Enterprise. Nothing here changes an entry: nothing can.
+    """
+
+    def __init__(self, http: _Http) -> None:
+        self._http = http
+
+    def list(
+        self,
+        *,
+        since: str | None = None,
+        until: str | None = None,
+        action: str | None = None,
+        actor: str | None = None,
+        target: str | None = None,
+        cursor: str | None = None,
+        limit: int | None = None,
+    ) -> AuditLogPage:
+        """One page, newest first. action is a kind, as "key.created", or a group, as "key.*"; actor
+        is who acted as an entry names them, or "agental"; since and until are ISO times."""
+        query = {"since": since, "until": until, "action": action, "actor": actor, "target": target, "cursor": cursor, "limit": None if limit is None else str(limit)}
+        return build(AuditLogPage, self._http.run(_core.one(Call("GET", "/v1/audit-log", query=query, replay=True))))
+
+    def entries(
+        self,
+        *,
+        since: str | None = None,
+        until: str | None = None,
+        action: str | None = None,
+        actor: str | None = None,
+        target: str | None = None,
+    ) -> Iterator[AuditEntry]:
+        """Every entry the filter finds, newest first, page by page as they are read."""
+        cursor: str | None = None
+        while True:
+            page = self.list(since=since, until=until, action=action, actor=actor, target=target, cursor=cursor, limit=500)
+            for entry in page.entries:
+                yield entry
+            if page.next_cursor is None:
+                return
+            cursor = page.next_cursor
+
+    def export(self, format: Literal["csv", "json"], *, since: str | None = None, until: str | None = None, action: str | None = None) -> str:
+        """The entries between two times as one file's text: CSV, or JSON lines ("json")."""
+        call = Call("GET", "/v1/audit-log/export", query={"format": format, "since": since, "until": until, "action": action}, replay=True, raw=True)
+        return bytes(self._http.run(_core.one(call))).decode("utf-8")
 
 
 class OrgSshKeys:
@@ -4418,6 +4471,15 @@ class Organizations:
         call = Call("PUT", f"{self._path(organization_id)}/sign-in-rules", body=body, replay=True)
         return build(SignInRules, self._http.run(_core.one(call)))
 
+    def sso(self, organization_id: str) -> Sso:
+        """A team's single sign-on: its OIDC connection, never its client secret, its domains with the TXT record that proves each,
+        the redirect URI to give the app at the identity provider, and what the team's plan includes.
+
+        Owners and admins read it, and a key with members.read. There is no method to change it: an owner sets it up, proves its
+        domains and removes it in the console, signed in, since it changes how every member signs in; a key is refused.
+        """
+        return build(Sso, self._http.run(_core.one(Call("GET", f"{self._path(organization_id)}/sso", replay=True))))
+
     def members(self, organization_id: str) -> list[Member]:
         """A team's members, the earliest first. Every member reads them."""
         body = self._http.run(_core.one(Call("GET", f"{self._path(organization_id)}/members", replay=True)))
@@ -4491,6 +4553,8 @@ class Agental:
         self.secrets = AccountSecrets(self._http)
         #: The organization's SSH public keys, each logging in as root to the sandboxes of every template or of picked ones, and taken out of each once removed.
         self.ssh_keys = OrgSshKeys(self._http)
+        #: The organization's audit log: who did what in it (Business and Enterprise).
+        self.audit_log = AuditLog(self._http)
         #: The account's AI subscriptions, signed in on agental's servers and kept sealed: templates and sandboxes pick them per agent.
         self.subscriptions = Subscriptions(self._http)
         #: The account's Tailscale OAuth client, its secret sealed here: sandboxes join the account's tailnet with it.
@@ -4752,25 +4816,35 @@ class Agental:
         return build(Usage, self._http.run(_core.one(Call("GET", "/v1/usage", query=query, replay=True))))
 
     def usage_total(
-        self, *, since: str | datetime | None = None, until: str | datetime | None = None, api_key_id: str | Sequence[str] | None = None
+        self,
+        *,
+        since: str | datetime | None = None,
+        until: str | datetime | None = None,
+        api_key_id: str | Sequence[str] | None = None,
+        sandbox_id: str | Sequence[str] | None = None,
     ) -> UsageTotal:
         """The totals of usage() and nothing else, the same size however many sandboxes ran.
 
         Running time and its list cost, with stopped time, snapshots and mail. Without since,
-        this UTC month to date. With api_key_id, as usage() narrows.
+        this UTC month to date. With api_key_id or sandbox_id, as usage() narrows: with
+        sandbox_id, only those sandboxes' totals.
         """
         keys = api_key_id if api_key_id is None or isinstance(api_key_id, str) else ",".join(api_key_id)
-        query = {"since": _core.iso(since), "until": _core.iso(until), "apiKeyId": keys}
+        sandboxes = sandbox_id if sandbox_id is None or isinstance(sandbox_id, str) else ",".join(sandbox_id)
+        query = {"since": _core.iso(since), "until": _core.iso(until), "apiKeyId": keys, "sandboxId": sandboxes}
         return build(UsageTotal, self._http.run(_core.one(Call("GET", "/v1/usage/total", query=query, replay=True))))
 
-    def usage_by_day(self, *, since: str | datetime | None = None, until: str | datetime | None = None) -> UsageDays:
+    def usage_by_day(
+        self, *, since: str | datetime | None = None, until: str | datetime | None = None, sandbox_id: str | Sequence[str] | None = None
+    ) -> UsageDays:
         """Usage by UTC day and nothing else, and the snapshots kept.
 
         Each day's running time and list cost, with stopped time, snapshots and mail beside
         it, as usage() gives its days. Lighter than usage() on a busy account. Without since,
-        this UTC month to date.
+        this UTC month to date. With sandbox_id, as usage() narrows: only those sandboxes' days.
         """
-        query = {"since": _core.iso(since), "until": _core.iso(until)}
+        sandboxes = sandbox_id if sandbox_id is None or isinstance(sandbox_id, str) else ",".join(sandbox_id)
+        query = {"since": _core.iso(since), "until": _core.iso(until), "sandboxId": sandboxes}
         return build(UsageDays, self._http.run(_core.one(Call("GET", "/v1/usage/days", query=query, replay=True))))
 
     def metrics(self, *, at: str | datetime | None = None) -> MetricsAtMoment:

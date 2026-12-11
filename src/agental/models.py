@@ -52,6 +52,7 @@ ApiKeyAction = Literal[
     "key.manage",
     "account.read",
     "account.admin",
+    "audit.read",
     "members.read",
     "members.admin",
     "*",
@@ -1800,6 +1801,50 @@ class SshKey:
 
 
 @dataclass
+class AuditActor:
+    """Who acted: a person, an API key, a sandbox's own token, a guild identity, or agental itself."""
+
+    kind: Literal["user", "key", "sandbox", "guild_member", "agental"]
+    #: The person's, key's, sandbox's or guild identity's id. None for agental.
+    id: str | None
+    #: How it was known when it acted: a person's email, a key's name.
+    label: str
+
+
+@dataclass
+class AuditTarget:
+    """What it was done to, with its name then."""
+
+    kind: str
+    id: str
+    name: str | None
+
+
+@dataclass
+class AuditEntry:
+    """One entry of the organization's audit log: who did what, when, from where, and to what."""
+
+    id: str
+    created_at: str
+    #: What was done, as group.verb: "key.created".
+    action: str
+    actor: AuditActor
+    #: The address the request came from. None for what agental did.
+    ip: str | None
+    user_agent: str | None
+    target: AuditTarget | None
+    #: What changed, in a few values. Never a secret's value, a token or a code.
+    details: dict[str, Any]
+
+
+@dataclass
+class AuditLogPage:
+    entries: list[AuditEntry]
+    #: Pass as cursor for the next page. None on the last.
+    next_cursor: str | None
+
+
+@dataclass
 class OrgSshKey:
     """One of the organization's SSH public keys: never more of it than its fingerprint."""
 
@@ -1924,6 +1969,66 @@ class Member:
     added_by: str | None
     #: Whether their account has two-factor sign-in on. Told only to the team's owners and admins signed in, never to a key: None otherwise.
     two_factor: bool | None = None
+    #: Whether they joined because the team's single sign-on signed them in, rather than by an invite. Told as two_factor is.
+    added_by_sso: bool | None = None
+    #: When they last signed in through the team's single sign-on. Told as two_factor is; None otherwise, and when they never did.
+    sso_signed_in_at: str | None = None
+
+
+@dataclass
+class SsoConnection:
+    """A team's OIDC connection to its identity provider. Never its client secret."""
+
+    #: The connection's id, sso_….
+    id: str
+    protocol: Literal["oidc"]
+    issuer: str
+    client_id: str
+    #: Where the provider's OpenID configuration is read: the issuer with /.well-known/openid-configuration.
+    discovery_url: str
+    created_at: str
+    updated_at: str
+
+
+@dataclass
+class SsoDomainRecord:
+    """The TXT record that proves a domain, to add at its DNS."""
+
+    name: str
+    value: str
+
+
+@dataclass
+class SsoDomain:
+    """A domain a team proves by a TXT record, so that addresses at it sign in through its connection."""
+
+    domain: str
+    #: pending until its TXT record was found, then proved.
+    status: Literal["pending", "proved"]
+    record: SsoDomainRecord
+    proved_at: str | None
+
+
+@dataclass
+class SsoPlan:
+    """What the team's plan includes of single sign-on now."""
+
+    oidc: bool
+    saml: bool
+    scim: bool
+    require_sso: bool
+
+
+@dataclass
+class Sso:
+    """A team's single sign-on: its connection, its domains, the redirect URI for the provider's app, and what its plan includes."""
+
+    #: The connection to its identity provider, or None while there is none.
+    connection: SsoConnection | None
+    domains: list[SsoDomain]
+    #: The redirect URI to give the app at the identity provider: the same for every connection.
+    callback_url: str
+    plan: SsoPlan
 
 
 @dataclass

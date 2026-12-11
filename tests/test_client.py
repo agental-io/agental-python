@@ -3051,6 +3051,26 @@ def test_notice_false_ends_a_notice_that_runs_and_is_sent_only_when_asked() -> N
     assert script.body(0) == {"requireTwoFactor": True, "notice": False}
 
 
+def test_a_teams_single_sign_on_is_read_with_the_record_a_waiting_domain_needs_and_no_key_can_change_it() -> None:
+    sso = {
+        "connection": {
+            "id": "sso_1", "protocol": "oidc", "issuer": "https://acme.okta.com", "clientId": "0oa9x2",
+            "discoveryUrl": "https://acme.okta.com/.well-known/openid-configuration", "createdAt": "2026-12-10T09:00:00.000Z", "updatedAt": "2026-12-10T09:00:00.000Z",
+        },
+        "domains": [{"domain": "acme.com", "status": "pending", "record": {"name": "_agental.acme.com", "value": "agental-verify=one"}, "provedAt": None}],
+        "callbackUrl": "https://agental.io/api/auth/sso/callback",
+        "plan": {"oidc": True, "saml": False, "scim": False, "requireSso": False},
+    }
+    agental, script = scripted(answer(200, sso))
+    read = agental.organizations.sso("org_acme")
+    assert (script.sent[0].method, script.sent[0].url.path) == ("GET", "/v1/organizations/org_acme/sso")
+    assert read.connection is not None and read.connection.client_id == "0oa9x2"
+    assert read.domains[0].record.name == "_agental.acme.com"
+    assert (read.callback_url, read.plan.oidc, read.plan.require_sso) == ("https://agental.io/api/auth/sso/callback", True, False)
+    # Setup is an owner's, signed in, in the console: the SDK offers no call a key would always be refused.
+    assert [name for name in dir(agental.organizations) if "sso" in name] == ["sso"]
+
+
 def job_run(**changes: Any) -> dict[str, Any]:
     return {
         "id": "run_1", "jobId": "job_1", "jobName": "scrape", "sandboxId": ID, "dueAt": "2026-11-03T16:00:00.000Z", "startedAt": None, "finishedAt": None,
@@ -3786,3 +3806,66 @@ def test_a_guilds_addresses_are_made_listed_changed_rotated_and_deleted_and_a_re
     posted = agental.guilds.post("shop", "Wake me when CI on #12 ends.", as_="gmb_1", request=True, waits_for=GuildWait(subject="github:acme/shop#12", event="workflow_run.completed"))
     assert posted.waits_for == GuildWait(subject="github:acme/shop#12", event="workflow_run.completed")
     assert script.body(6) == {"text": "Wake me when CI on #12 ends.", "as": "gmb_1", "request": True, "waitsFor": {"subject": "github:acme/shop#12", "event": "workflow_run.completed"}}
+
+
+def test_no_object_of_the_sdk_shows_the_api_key_in_repr_vars_or_a_pickle() -> None:
+    """SEC-KEY-2."""
+    key = "ag_secret_key_that_must_not_print"
+
+    def script(request: httpx.Request) -> httpx.Response:
+        return answer(200, template() if request.url.path.startswith("/v1/templates/") else sandbox())
+
+    agental = Agental(key, base_url="https://api.test/", retry_delay=0, http_client=httpx.Client(transport=httpx.MockTransport(script)))
+    box = agental.sandboxes.get(ID)
+    tpl = agental.templates.get("tpl_0000000000000002")
+    roots: dict[str, Any] = {"agental": agental, "sandbox": box, "template": tpl, "files": box.files, "commands": box.commands}
+
+    # repr() and vars() of every object reachable from them by its attributes, as a logger or a debugger shows them.
+    seen: set[int] = set()
+
+    def walk(value: Any, where: str) -> None:
+        if id(value) in seen or isinstance(value, (str, bytes, int, float, bool, type(None))):
+            return
+        seen.add(id(value))
+        assert key not in repr(value), f"repr() of {where} shows the key"
+        if isinstance(value, (list, tuple, set)):
+            for index, item in enumerate(value):
+                walk(item, f"{where}[{index}]")
+        elif isinstance(value, dict):
+            for name, item in value.items():
+                walk(item, f"{where}[{name!r}]")
+        elif hasattr(value, "__dict__") and type(value).__module__.startswith("agental"):
+            assert key not in repr(vars(value)), f"vars() of {where} shows the key"
+            walk(vars(value), f"vars({where})")
+
+    for name, root in roots.items():
+        walk(root, name)
+    assert len(seen) > 20, "the walk reached the objects that hold the client"
+
+
+def test_the_api_key_is_never_pickled_not_even_with_the_settings_alone() -> None:
+    import pickle
+
+    key = "ag_secret_key_that_must_not_print"
+    agental = Agental(key, base_url="https://api.test/")
+    with pytest.raises(TypeError):
+        pickle.dumps(agental)
+    with pytest.raises(TypeError, match="not pickled"):
+        pickle.dumps(agental._http.config)
+
+
+def test_the_audit_log_is_read_a_page_at_a_time_every_entry_by_entries_and_exported_as_a_files_text() -> None:
+    entry = {"id": "aud_1", "createdAt": "2026-12-10T09:00:00.000Z", "action": "key.created", "actor": {"kind": "user", "id": "usr_1", "label": "ada@example.com"}, "ip": "203.0.113.7", "userAgent": None, "target": {"kind": "api_key", "id": "key_1", "name": "ci"}, "details": {"preset": "ci"}}
+    agental, script = scripted(
+        answer(200, {"entries": [entry], "nextCursor": None}),
+        answer(200, {"entries": [entry], "nextCursor": "aud_1"}),
+        answer(200, {"entries": [{**entry, "id": "aud_0"}], "nextCursor": None}),
+        httpx.Response(200, content=b"id,createdAt\n", headers={"content-type": "text/csv"}),
+    )
+    page = agental.audit_log.list(action="key.*", limit=10)
+    assert [(each.actor.label, each.target.name if each.target else None, each.details) for each in page.entries] == [("ada@example.com", "ci", {"preset": "ci"})]
+    assert dict(script.sent[0].url.params) == {"action": "key.*", "limit": "10"}
+    assert [each.id for each in agental.audit_log.entries(since="2026-12-01T00:00:00Z")] == ["aud_1", "aud_0"]
+    assert dict(script.sent[2].url.params) == {"since": "2026-12-01T00:00:00Z", "cursor": "aud_1", "limit": "500"}
+    assert agental.audit_log.export("csv") == "id,createdAt\n"
+    assert (script.sent[3].url.path, dict(script.sent[3].url.params)) == ("/v1/audit-log/export", {"format": "csv"})

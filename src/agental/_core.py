@@ -18,7 +18,7 @@ import uuid
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import quote
 
 from .errors import AgentalConnectionError, AgentalError, AgentSilentError, AgentalTimeoutError, ApiError, ProxyError
@@ -68,13 +68,33 @@ class Answer:
 Steps = Generator["Call | Sleep", Any, Any]
 
 
+class HiddenKey:
+    """An API key that repr(), vars() and a pickle never show, so that printing or logging the client, or anything
+    holding it (a Sandbox, a Template), does not put the key in someone's logs."""
+
+    __slots__ = ("value",)
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+    def __repr__(self) -> str:
+        return "<API key hidden>"
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("An agental API key is not pickled. Make a new client where it is unpickled.")
+
+
 @dataclass
 class Settings:
-    api_key: str
+    hidden_key: HiddenKey
     base_url: str
     max_retries: int
     retry_delay: float
     poll_interval: float
+
+    @property
+    def api_key(self) -> str:
+        return self.hidden_key.value
 
 
 def signed_in() -> tuple[str, str] | None:
@@ -106,7 +126,7 @@ def settings(api_key: str | None, base_url: str | None, max_retries: int, retry_
             "No API key. Pass api_key, or set AGENTAL_API_KEY, or sign in on this computer with npx agental@latest."
             " Keys are made in the console, under API keys."
         )
-    return Settings(key, (url or DEFAULT_BASE_URL).rstrip("/"), max_retries, retry_delay, poll_interval)
+    return Settings(HiddenKey(key), (url or DEFAULT_BASE_URL).rstrip("/"), max_retries, retry_delay, poll_interval)
 
 
 def error_of(status: int, text: str) -> AgentalError:
