@@ -3927,11 +3927,46 @@ class AutoReload:
 
 
 @dataclass
+class EcbRate:
+    """The ECB's rate an invoice's euros were worked at, and the day it was published."""
+
+    usd_per_eur: str
+    date: str
+
+
+@dataclass
+class InvoiceEuros:
+    """What agental's invoice or credit note declares in euros, as Bulgarian VAT is declared. Millionths of a euro."""
+
+    base_micros: int
+    tax_micros: int
+    total_micros: int
+    #: None for one paid in euros.
+    ecb_rate: EcbRate | None
+
+
+@dataclass
+class CreditNote:
+    """agental's credit note correcting an invoice: its amounts are below zero, as it takes them off."""
+
+    #: Its 10-digit number, of the same series as the invoices.
+    number: str
+    created_at: str
+    #: refund, dispute_lost or plan_change.
+    reason: str
+    total_micros: int
+    tax_micros: int
+    euros: InvoiceEuros
+    #: The path on the API of its PDF; read it with invoice_pdf(number). None for an admin.
+    pdf_url: str | None
+
+
+@dataclass
 class BillingInvoice:
-    """An invoice of the account's, as the payment provider keeps it. Amounts are millionths of its currency."""
+    """An invoice of the account's: what the payment provider charged, read as agental's own invoice once it is paid. Amounts are millionths of its currency."""
 
     id: str
-    #: The number on it. None until it is finalized.
+    #: agental's 10-digit invoice number, issued once it is paid. None until then.
     number: str | None
     created_at: str
     #: open: not paid yet. paid. void: cancelled, nothing owed. uncollectible: written off.
@@ -3943,10 +3978,14 @@ class BillingInvoice:
     total_micros: int
     tax_micros: int
     amount_paid_micros: int
-    #: The payment provider's page for it, where an open one is paid. None for an admin, who is not given it.
+    #: The payment provider's page for one not invoiced yet, where an open one is paid. None for an admin, and once agental's invoice is issued.
     page_url: str | None
-    #: Its PDF. None for an admin, as page_url is.
+    #: The path on the API of agental's invoice's PDF; read it with invoice_pdf(number). None for an admin, and until it is issued.
     pdf_url: str | None
+    #: What agental's invoice declares in euros. None until it is issued.
+    euros: InvoiceEuros | None = None
+    #: agental's credit notes correcting it, oldest first. None from an API older than them.
+    credit_notes: list[CreditNote] | None = None
 
 
 @dataclass

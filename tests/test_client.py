@@ -1714,6 +1714,8 @@ def test_the_invoices_are_read_a_page_at_a_time_and_the_card_in_one_call() -> No
         answer(200, {"invoices": [], "next": "in_1"}),
         answer(200, {"invoices": [{**invoice, "id": "in_0"}], "next": None}),
         answer(200, {"details": {"email": "billing@example.com", "name": "Example Ltd", "address": {"line1": "1 Vitosha Blvd", "line2": None, "city": "Sofia", "postalCode": "1000", "state": None, "country": "BG"}, "taxIds": [{"type": "eu_vat", "value": "BG123456789", "verification": "verified"}]}}),
+        httpx.Response(200, content=b"%PDF-1.3", headers={"content-type": "application/pdf"}),
+        answer(200, {"invoices": [{**invoice, "number": "1000000041", "pdfUrl": "/v1/billing/invoices/1000000041/pdf", "euros": {"baseMicros": 15_000_000, "taxMicros": 3_000_000, "totalMicros": 18_000_000, "ecbRate": {"usdPerEur": "1.0423", "date": "2026-12-10"}}, "creditNotes": [{"number": "1000000042", "createdAt": "2026-12-11T10:00:00.000Z", "reason": "refund", "totalMicros": -6_000_000, "taxMicros": -1_000_000, "euros": {"baseMicros": -5_000_000, "taxMicros": -1_000_000, "totalMicros": -6_000_000, "ecbRate": None}, "pdfUrl": "/v1/billing/invoices/1000000042/pdf"}]}], "next": None}),
     )
     page = agental.invoices(limit=1)
     assert ([one.id for one in page.invoices], page.next, page.invoices[0].total_micros) == (["in_2"], "in_2", 100_000_000)
@@ -1730,6 +1732,14 @@ def test_the_invoices_are_read_a_page_at_a_time_and_the_card_in_one_call() -> No
     details = agental.billing_details().details
     assert details is not None and details.address is not None
     assert (details.name, details.address.postal_code, details.tax_ids[0].value) == ("Example Ltd", "1000", "BG123456789")
+    # agental's invoice or credit note, by its number, as the bytes of its PDF.
+    assert agental.invoice_pdf("1000000042") == b"%PDF-1.3"
+    assert (script.sent[8].url.path, script.sent[8].headers["accept"]) == ("/v1/billing/invoices/1000000042/pdf", "application/pdf")
+    # A paid one carries its euros and the credit notes against it; an older answer without them reads as none.
+    issued = agental.invoices().invoices[0]
+    assert issued.euros is not None and issued.euros.ecb_rate is not None and issued.euros.ecb_rate.usd_per_eur == "1.0423"
+    assert [(note.number, note.reason, note.total_micros, note.euros.ecb_rate) for note in issued.credit_notes] == [("1000000042", "refund", -6_000_000, None)]
+    assert page.invoices[0].credit_notes is None and page.invoices[0].euros is None
     assert script.sent[7].url.path == "/v1/billing/details"
 
 

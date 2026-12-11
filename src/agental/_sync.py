@@ -4682,11 +4682,17 @@ class Agental:
     def invoices(self, *, limit: int | None = None, starting_after: str | None = None) -> BillingInvoices:
         """The account's invoices, newest first, read from the payment provider: a plan's months, top-ups and auto-reloads, drafts left out.
 
-        25 unless limit says otherwise, 100 at most. Pass a page's next as starting_after for the
+        A paid one carries agental's own invoice: its number, euros and the credit notes that correct
+        it. 25 unless limit says otherwise, 100 at most. Pass a page's next as starting_after for the
         page after it. An admin is given no page_url or pdf_url.
         """
         query = {"limit": None if limit is None else str(limit), "startingAfter": starting_after}
         return build(BillingInvoices, self._http.run(_core.one(Call("GET", "/v1/billing/invoices", query=query, replay=True))))
+
+    def invoice_pdf(self, number: str) -> bytes:
+        """The PDF of one of agental's invoices or credit notes, by its 10-digit number, as it was made when it was issued. An owner's to read."""
+        call = Call("GET", f"/v1/billing/invoices/{quote(number, safe='')}/pdf", headers={"Accept": "application/pdf"}, replay=True, raw=True)
+        return bytes(self._http.run(_core.one(call)))
 
     def all_invoices(self, *, limit: int | None = None) -> Iterator[BillingInvoice]:
         """Every invoice, newest first. They are read a page at a time as they are asked for, limit to a page."""
