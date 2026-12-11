@@ -234,6 +234,16 @@ def test_a_stop_answered_202_while_a_pause_still_writes_the_memory_reads_the_san
     ]
 
 
+def test_a_sandbox_and_a_template_are_taken_by_their_name_as_by_their_id_and_the_api_reads_either() -> None:
+    # 3076, 3111: what follows a get goes to the id the API answered with.
+    agental, script = scripted(answer(200, sandbox(name="v1")), answer(200, template(name="rl-image")), answer(201, sandbox()))
+    assert agental.sandboxes.get("v1").id == ID
+    assert agental.templates.get("rl-image").name == "rl-image"
+    agental.sandboxes.create(template="rl-image")
+    assert [(one.method, one.url.path) for one in script.sent] == [("GET", "/v1/sandboxes/v1"), ("GET", "/v1/templates/rl-image"), ("POST", "/v1/sandboxes")]
+    assert script.body(2)["templateId"] == "rl-image"
+
+
 def test_a_create_sends_a_key_and_a_name_of_its_own() -> None:
     agental, script = scripted(answer(201, sandbox()), answer(201, sandbox()))
     made = agental.sandboxes.create(size="medium")

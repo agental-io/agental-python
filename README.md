@@ -3,8 +3,12 @@
 Python SDK for [agental.io](https://agental.io): a Linux virtual machine of your own over HTTP. One call makes it, another runs a command in it, another stops it. Its disk is kept while it is stopped.
 
 ```bash
+python3 -m venv .venv
+. .venv/bin/activate
 pip install agental-sdk
 ```
+
+Debian and Ubuntu refuse `pip install` outside a virtual environment, hence the `.venv`. If `python3 -m venv` says `ensurepip` is not available, run `sudo apt install python3-venv` first. On Windows, activate it with `.venv\Scripts\activate`. With [uv](https://docs.astral.sh/uv/), `uv venv` and `uv pip install agental-sdk` do the same.
 
 Then `from agental import Agental`. Python 3.10 or later. It depends on `httpx` and nothing else.
 

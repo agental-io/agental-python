@@ -2280,6 +2280,7 @@ class Templates:
         return [Template(self._http, each) for each in body["templates"]]
 
     def get(self, template_id: str) -> Template:
+        """One of your templates, by its id or its name, as list shows them."""
         return Template(self._http, self._http.run(_core.one(Call("GET", f"/v1/templates/{quote(template_id, safe='')}", replay=True))))
 
     def find(self, name: str) -> Template | None:
@@ -2902,7 +2903,7 @@ class Sandboxes:
         """Makes a sandbox and waits until it is running.
 
         name is lowercase letters, digits and hyphens, and is made up when left out.
-        template, or its id, is what it is made from and held to: left out, your account's
+        template, or its id or its name, is what it is made from and held to: left out, your account's
         default. size and snapshot_id are what the template starts sandboxes as when left
         out; snapshot_id makes it from one of your snapshots. image makes it from one of your
         images (agental.images): "my-app" for its current build, "my-app@7" for build 7; not with
@@ -3001,7 +3002,7 @@ class Sandboxes:
         return Sandbox(self._http, info, fee)
 
     def get(self, sandbox_id: str) -> Sandbox:
-        """One of your sandboxes, by its id."""
+        """One of your sandboxes, by its id or its name, as list shows them."""
         return Sandbox(self._http, self._http.run(_core.one(Call("GET", f"/v1/sandboxes/{quote(sandbox_id, safe='')}", replay=True))))
 
     def email(self, sandbox_id: str) -> Email:
