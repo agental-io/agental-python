@@ -3091,6 +3091,12 @@ def test_an_organizations_sign_in_rules_are_read_and_two_factor_is_required_of_e
     assert (script.sent[1].method, script.sent[1].url.path, script.body(1)) == ("PUT", "/v1/organizations/org_acme/sign-in-rules", {"requireTwoFactor": True})
 
 
+def test_sign_in_rules_say_whether_single_sign_on_is_required_and_from_when() -> None:
+    agental, _ = scripted(answer(200, {"requireTwoFactor": False, "startsAt": None, "requireSso": True, "ssoStartsAt": "2026-12-18T09:00:00.000Z"}))
+    rules = agental.organizations.sign_in_rules("org_acme")
+    assert (rules.require_sso, rules.sso_starts_at) == (True, "2026-12-18T09:00:00.000Z")
+
+
 def test_two_factor_is_required_with_seven_days_notice_and_the_answer_says_the_day_it_starts() -> None:
     agental, script = scripted(answer(200, {"requireTwoFactor": True, "startsAt": "2026-12-16T09:00:00.000Z"}))
     rules = agental.organizations.require_two_factor("org_acme", notice=True)

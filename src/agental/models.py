@@ -1940,6 +1940,10 @@ class Organization:
     require_two_factor: bool
     #: When that starts to hold, while the seven days' notice given with it runs. None once it holds, and when nothing is required.
     two_factor_starts_at: str | None = None
+    #: Whether it requires everyone in it to sign in through its single sign-on.
+    require_sso: bool = False
+    #: When that starts to hold, while its seven days' notice runs. None once it holds, and when it is not required.
+    sso_starts_at: str | None = None
 
 
 @dataclass
@@ -1955,6 +1959,10 @@ class Team:
     require_two_factor: bool
     #: When that starts to hold, while the seven days' notice given with it runs. None once it holds, and when nothing is required.
     two_factor_starts_at: str | None = None
+    #: Whether it requires everyone in it to sign in through its single sign-on.
+    require_sso: bool = False
+    #: When that starts to hold, while its seven days' notice runs. None once it holds, and when it is not required.
+    sso_starts_at: str | None = None
 
 
 @dataclass
@@ -2098,8 +2106,12 @@ class SignInRules:
 
     #: Whether everyone in it, its owners included, must have two-factor sign-in on to use it signed in.
     require_two_factor: bool
-    #: When the requirement starts to hold, while the seven days' notice given with it runs: until then nobody is refused. None once it holds, and when nothing is required.
+    #: When requiring two-factor starts to hold, while the seven days' notice given with it runs: until then nobody is refused. None once it holds, and when it is not required.
     starts_at: str | None = None
+    #: Whether everyone in it must sign in through its single sign-on to use it signed in (Business): a session made another way is refused with sso_required, but an owner's whose account has two-factor on. API keys are not held. Only an owner signed in through it turns it on, in the console: a key never does.
+    require_sso: bool = False
+    #: When requiring single sign-on starts to hold, while its seven days' notice runs. None once it holds, and when it is not required.
+    sso_starts_at: str | None = None
 
 
 @dataclass

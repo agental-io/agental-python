@@ -4455,7 +4455,7 @@ class AsyncOrganizations:
         return build(Team, await self._http.run(_core.one(Call("PATCH", self._path(organization_id), body={"name": name}, replay=True))))
 
     async def sign_in_rules(self, organization_id: str) -> SignInRules:
-        """How an organization's members must sign in to reach it. Every member reads it."""
+        """How an organization's members must sign in to reach it: whether it requires two-factor sign-in, and whether it requires single sign-on (Business). Every member reads it. Requiring single sign-on is turned on only by an owner signed in through it whose account has two-factor sign-in on, in the console, and never by a key."""
         return build(SignInRules, await self._http.run(_core.one(Call("GET", f"{self._path(organization_id)}/sign-in-rules", replay=True))))
 
     async def require_two_factor(self, organization_id: str, *, notice: bool | None = None) -> SignInRules:
