@@ -873,6 +873,16 @@ class SandboxImage:
 
 
 @dataclass
+class SandboxBucketsUnwritten:
+    """Why a running sandbox's buckets do not work inside it now. agental tries again; a stop and a start set them up again."""
+
+    #: Why, in plain words.
+    reason: str
+    #: When agental first saw it so.
+    since: str
+
+
+@dataclass
 class SandboxInfo:
     """A sandbox as the API reports it."""
 
@@ -937,6 +947,8 @@ class SandboxInfo:
     server: SandboxServer | None = None
     #: The image of your organization's it was made from. None for one of agental's own image, and from an API older than it.
     image: SandboxImage | None = None
+    #: Set while it runs and its buckets do not work inside it. None otherwise, for a sandbox whose template names no bucket, and from an API older than it.
+    buckets_unwritten: SandboxBucketsUnwritten | None = None
 
 
 @dataclass
@@ -954,6 +966,9 @@ class SandboxAutoStop:
     #: ttl: its last start and ttl_seconds. account: a move by one of its account's keys, or the console.
     #: sandbox: a move by the sandbox itself. None with auto_stop_at.
     set_by: Literal["ttl", "account", "sandbox"] | None
+    #: What its time limit does when it runs out: "delete" (with its disk), "stop" (its disk kept) or "pause"
+    #: (its memory kept too). None from an API older than this field.
+    on_timeout: Literal["delete", "stop", "pause"] | None = None
 
 
 @dataclass
@@ -986,6 +1001,19 @@ class TemplateStart:
 
 
 @dataclass
+class TemplateBucket:
+    """One of the organization's buckets a sandbox on a template reaches as S3, at its server's gateway."""
+
+    #: The bucket's name, which programs in the sandbox address it by: s3://datasets/...
+    bucket: str
+    bucket_id: str
+    #: Whether the sandbox may only read and list it: every write is refused.
+    read_only: bool
+    #: The folder of the bucket the sandbox sees as the whole of it, {sandbox} standing for the sandbox's id; None for the whole bucket.
+    prefix: str | None
+
+
+@dataclass
 class TemplateInfo:
     """A template as the API reports it: its start, its outbound rule, and the names of its variables and files, never their values."""
 
@@ -1012,6 +1040,8 @@ class TemplateInfo:
     tags: list[str] | None = None
     #: Metadata every sandbox on it has, for the keys it does not set itself. None from an API older than it.
     metadata: dict[str, str] | None = None
+    #: The buckets a sandbox on it reaches as S3, at its server's gateway. None from an API older than it.
+    buckets: list[TemplateBucket] | None = None
 
 
 @dataclass
@@ -3630,8 +3660,9 @@ class Plan:
 
     The first, "free", costs nothing and includes nothing: each month's use is free up to its allowance, once a
     card, and the rest is paid from top-ups. See Prices.free. "pro" includes its price as credits and is
-    prepaid. "business" is a fee that includes none: it is postpaid, its usage billed after the month with
-    usage_fee_percent of it past minimum_fee_micros, burst fees not counted.
+    prepaid. "business" is a fee that includes none: it is postpaid, its usage billed after the month at list
+    price on top of minimum_fee_micros, and where usage_fee_percent of the usage comes to more than
+    minimum_fee_micros, the difference as a usage fee, burst fees not counted.
 
     Counts are in units: a tiny sandbox is 1, a small 2, a medium 4, a large 8, an xlarge 16. A create, fork or
     start past running_units raises an ApiError 429 running_limit_reached. Starting more than

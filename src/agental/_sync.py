@@ -2436,7 +2436,8 @@ class Sandbox:
     def auto_stop(self) -> SandboxAutoStop:
         """When its time limit is to run out, how many seconds that is from now, and what decided it.
 
-        set_by says whether that is its last start and ttl_seconds, or a move of the stop.
+        set_by says whether that is its last start and ttl_seconds, or a move of that time.
+        on_timeout says what the limit then does: "delete" deletes it, with its disk.
         auto_stop_at is None when it is not running, or has no time limit. info.auto_stop_at
         follows, without another read.
         """
@@ -2445,12 +2446,14 @@ class Sandbox:
         return stop
 
     def set_auto_stop(self, *, at: str | datetime | None = None, in_seconds: int | None = None) -> SandboxAutoStop:
-        """Moves the stop of the run under way, later or sooner: to a time, or a number of seconds from now.
+        """Moves when the time limit of the run under way runs out, later or sooner: to a time, or seconds from now.
 
-        Give at, a datetime with its time zone or an ISO 8601 string with its offset, or
+        It gives a time limit to a sandbox that had none. When it runs out the sandbox is
+        deleted, with its disk, unless its on_timeout is "stop" or "pause", as on_timeout in
+        the answer says. Give at, a datetime with its time zone or an ISO 8601 string with its offset, or
         in_seconds, and not both. It is 60 seconds from now at the least, and
         max_ttl_seconds of policy() at the most, or it is refused with auto_stop_too_soon or
-        auto_stop_too_far and the stop stays as it was. A sandbox that is not running is
+        auto_stop_too_far and the time stays as it was. A sandbox that is not running is
         refused with invalid_state. It holds until the sandbox stops: its next start runs
         for ttl_seconds again. Moved again, the last move counts. Every move is the event
         sandbox.auto_stop_set.
