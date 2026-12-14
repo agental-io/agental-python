@@ -883,6 +883,18 @@ class SandboxBucketsUnwritten:
 
 
 @dataclass
+class SandboxWaiting:
+    """The wait of a sandbox whose create waits for room: no server in its region had room when it was asked for, and agental makes it as soon as there is."""
+
+    #: The region it waits for room in.
+    region: str
+    #: When it was first asked for.
+    asked_at: str
+    #: Until when agental looks for room for it. With no room by then it goes to error, saying capacity_exceeded.
+    until: str
+
+
+@dataclass
 class SandboxInfo:
     """A sandbox as the API reports it."""
 
@@ -949,6 +961,8 @@ class SandboxInfo:
     image: SandboxImage | None = None
     #: Set while it runs and its buckets do not work inside it. None otherwise, for a sandbox whose template names no bucket, and from an API older than it.
     buckets_unwritten: SandboxBucketsUnwritten | None = None
+    #: Set while its create waits for room: it is creating, on no server. None once a server takes it or its wait is given up, for every other sandbox, and from an API older than it.
+    waiting: SandboxWaiting | None = None
 
 
 @dataclass

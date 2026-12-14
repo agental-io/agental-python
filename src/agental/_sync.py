@@ -2883,6 +2883,7 @@ class Sandboxes:
         template: Template | str | None = None,
         size: Size | None = None,
         region: str | Sequence[str] | None = None,
+        wait_for_room: bool | None = None,
         snapshot_id: str | None = None,
         image: str | None = _UNSET,
         ttl_seconds: int | None = _UNSET,
@@ -2935,7 +2936,12 @@ class Sandboxes:
         in: it turns nothing on, which its template or ssh.on() does. region is the region to
         make it in, as "eu", or several to try in order, as ["eu", "us"]: it is made in the
         first that has room. Left out, the default region; regions() lists them. When none has
-        room it raises ApiError capacity_exceeded, whose regions_with_room says where there is.
+        room, it waits for room as wait_for_room says, and then raises ApiError capacity_exceeded,
+        whose regions_with_room says where there is. wait_for_room left out or True waits up to two
+        and a half minutes and returns once the sandbox runs. The wait is the server's: a create
+        whose process dies meanwhile is made all the same, and runs, and is billed, until it is
+        stopped or deleted. False raises capacity_exceeded at once, for a caller that would rather
+        try another region than wait.
         tags and metadata are its own, on top of its template's, whose value for a key its own
         replaces. They are not a place for secrets: they are shown wherever the sandbox is,
         and sent in its webhooks.
@@ -2967,6 +2973,8 @@ class Sandboxes:
             body["region"] = region
         elif region is not None:
             body["regions"] = list(region)
+        if wait_for_room is not None:
+            body["waitForRoom"] = wait_for_room
         if snapshot_id is not None:
             body["snapshotId"] = snapshot_id
         if image is not _UNSET:

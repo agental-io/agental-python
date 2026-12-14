@@ -344,6 +344,26 @@ def test_a_create_is_sent_again_with_the_same_key_until_the_sandbox_runs() -> No
     assert len({request.content for request in script.sent}) == 1
 
 
+def test_a_create_waiting_for_room_is_sent_again_until_it_runs_and_wait_for_room_false_is_sent_as_asked() -> None:
+    waiting = {"region": "eu", "askedAt": "2026-12-13T12:00:00.000Z", "until": "2026-12-13T12:02:30.000Z"}
+    agental, script = scripted(
+        answer(202, {"sandbox": sandbox(status="creating"), "operation": {}, "waiting": waiting}),
+        answer(202, {"sandbox": sandbox(status="creating"), "operation": {}, "waiting": waiting}),
+        answer(201, sandbox()),
+    )
+    assert agental.sandboxes.create("agent-1", region="eu").status == "running"
+    assert len(script.sent) == 3
+    assert len({request.headers["idempotency-key"] for request in script.sent}) == 1
+    assert "waitForRoom" not in json.loads(script.sent[0].content)
+
+    agental, script = scripted(refusal(409, "capacity_exceeded"))
+    with pytest.raises(ApiError) as raised:
+        agental.sandboxes.create("agent-2", wait_for_room=False)
+    assert raised.value.code == "capacity_exceeded"
+    assert json.loads(script.sent[0].content)["waitForRoom"] is False
+    assert len(script.sent) == 1
+
+
 def test_a_create_that_fails_for_good_is_raised_with_the_apis_code() -> None:
     agental, script = scripted(refusal(409, "name_taken"))
     with pytest.raises(ApiError) as raised:
