@@ -3115,6 +3115,33 @@ class SitePoint:
 
 
 @dataclass
+class SiteTrafficPoint:
+    """Responses in one UTC hour (24h) or day (7d)."""
+
+    at: str
+    requests: int
+    #: True if this interval began before the collector restarted. Even a positive count can be incomplete.
+    uncertain: bool | None = None
+
+
+@dataclass
+class SiteTraffic:
+    """Responses through one endpoint during the UTC interval [from_, to)."""
+
+    from_: str
+    to: str
+    #: Counting began after the selected period started.
+    partial: bool
+    requests: int
+    by_status: dict[str, int]
+    #: Accepted WebSocket upgrades, included in the 101 count.
+    web_socket_connections: int
+    #: Mean time to response headers or proxy error. None without samples.
+    average_response_ms: float | None
+    series: list[SiteTrafficPoint]
+
+
+@dataclass
 class SiteAnalytics:
     """A site's figures. A visit is one visitor on one site on one UTC day; bots are left out."""
 
@@ -3126,13 +3153,13 @@ class SiteAnalytics:
     range: Literal["24h", "7d"]
     visits: int
     page_views: int
-    #: Over 24h, of today UTC, as lists_from says.
+    #: Filtered requests. For 24h this covers today UTC only.
     requests: int
-    #: Answers of 500 or more. Over 24h, of today UTC.
+    #: Filtered responses of 500 or more. For 24h this covers today UTC only.
     errors: int
     #: 24h: against the 24 hours before. 7d: the last 3 days against the 3 before. None with nothing to compare.
     visits_change_percent: int | None
-    #: The first UTC day the lists and the request counts cover.
+    #: The first UTC day the lists and the filtered requests and errors cover.
     lists_from: str
     series: list[SitePoint]
     #: Paths with no query, and id-, token- and email-like parts collapsed.
@@ -3142,6 +3169,10 @@ class SiteAnalytics:
     countries: list[SiteCount]
     devices: list[SiteCount]
     browsers: list[SiteCount]
+    #: None if request totals are unavailable.
+    traffic: SiteTraffic | None = None
+    #: First retained UTC timestamp. Ignore earlier points in series when this is set.
+    visitors_from: str | None = None
 
 
 @dataclass

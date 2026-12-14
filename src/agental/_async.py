@@ -2805,15 +2805,13 @@ class AsyncSandbox:
         body = await self._http.run(_core.one(Call("GET", f"{self._path}/host", replay=True)))
         return [build(HostRoute, each) for each in body["routes"]]
 
-    # A site is what the console, the CLI and the MCP tools call a port with a public address: a route with public true that is not hidden.
-
     async def sites(self) -> list[HostRoute]:
-        """Its sites: its ports with a public url, oldest first, without those reached only through the API or taken away."""
+        """Sites (Network → Endpoints in the console), oldest first. Excludes removed and API-only routes."""
         return [route for route in await self.routes() if route.public and not route.hidden]
 
     async def add_site(self, port: int, *, title: str | None = None, access: Literal["anyone", "organization"] | None = None) -> HostRoute:
         """Gives a port a url while the sandbox runs: anyone can open it, or with access "organization" only your
-        organization's people, signed in, and keys with site.open. What listens must listen on 0.0.0.0."""
+        organization's people, signed in, and keys with site.open. Serve plain HTTP or WebSocket upgrades on 0.0.0.0."""
         return await self.expose(port, title=title, public=True, access=access)
 
     async def set_site_access(self, site_id: str, access: Literal["anyone", "organization"]) -> HostRoute:
@@ -2836,10 +2834,11 @@ class AsyncSandbox:
         return build(HostRoute, await self._http.run(_core.one(Call("POST", f"/v1/host-routes/{quote(site_id, safe='')}/hide", replay=True))))
 
     async def site_analytics(self, site_id: str, *, range: Literal["24h", "7d"] | None = None) -> SiteAnalytics:
-        """A site's visits, page views and top pages, sources, countries, devices and browsers, over the last 7 days or 24 hours.
+        """Traffic and visitor figures for one site (Network → Endpoints in the console).
 
-        A visit is one address and browser on one site on one UTC day. Only one of this sandbox's sites: any other id is refused
-        as not_found before anything is read.
+        Use traffic.requests for all responses in the covered period. If traffic is None, totals are unavailable.
+        The original requests and errors apply visitor filters and cover only today UTC for 24h.
+        A visit is one address and browser on one site on one UTC day. Other sandboxes' sites return not_found.
         """
         await self._require_site(site_id)
         query = {"range": range}
@@ -4736,8 +4735,9 @@ class AsyncAgental:
         """Turns the organization's site analytics on or off. Off deletes every site's figures at once.
 
         On Enterprise or with a server of your own, on is refused with 409 notice_required until informed is True.
-        Pass it only once a person has been shown that these figures, page names included, are kept on agental's side,
-        and that error logs can hold a request's details for up to 30 days. It is never sent for you.
+        Show the full notice from that response before passing informed=True. It describes traffic and visitor
+        figures kept by agental, including page names, retention limits and the 30-day error logs.
+        The SDK never opts in for you.
         """
         body: dict[str, Any] = {"enabled": enabled}
         if informed is not None:

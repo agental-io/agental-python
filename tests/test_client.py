@@ -791,10 +791,20 @@ def test_a_sites_analytics_are_read_and_switched_only_for_a_site_of_this_sandbox
         "browsers": [],
     }
     setting = {"enabled": True, "noticeRequired": True, "keptDays": 7}
+    traffic = {
+        "from": "2026-11-23T10:01:00.000Z",
+        "to": "2026-11-23T10:30:00.000Z",
+        "partial": True,
+        "requests": 21,
+        "byStatus": {"200": 19, "503": 1, "101": 1},
+        "webSocketConnections": 1,
+        "averageResponseMs": 12.5,
+        "series": [{"at": "2026-11-23T10:00:00.000Z", "requests": 21, "uncertain": True}],
+    }
     agental, script = scripted(
         answer(200, sandbox()),
         answer(200, routes),
-        answer(200, report),
+        answer(200, {**report, "traffic": traffic, "visitorsFrom": "2026-11-23T00:00:00.000Z"}),
         answer(200, routes),
         answer(200, {**report, "enabled": False}),
         answer(200, routes),
@@ -802,12 +812,21 @@ def test_a_sites_analytics_are_read_and_switched_only_for_a_site_of_this_sandbox
         answer(200, setting),
         answer(200, setting),
         answer(200, setting),
+        answer(200, routes),
+        answer(200, report),
     )
     box = agental.sandboxes.get(ID)
     read = box.site_analytics("rte_1", range="24h")
     assert (read.visits, read.page_views, read.pages[0].name, read.series[0].views, read.visits_change_percent) == (5, 10, "/", 10, None)
+    assert read.traffic is not None
+    assert (read.requests, read.traffic.requests, read.traffic.series[0].requests) == (20, 21, 21)
+    assert read.traffic.series[0].uncertain is True
+    assert read.visitors_from == "2026-11-23T00:00:00.000Z"
+    assert (read.traffic.from_, read.traffic.to, read.traffic.partial) == (traffic["from"], traffic["to"], True)
+    assert (read.traffic.by_status["101"], read.traffic.web_socket_connections, read.traffic.average_response_ms) == (1, 1, 12.5)
     assert (script.sent[2].method, script.sent[2].url.path, script.sent[2].url.params["range"]) == ("GET", "/v1/host-routes/rte_1/analytics", "24h")
-    assert box.set_site_analytics("rte_1", False).enabled is False
+    disabled = box.set_site_analytics("rte_1", False)
+    assert disabled.enabled is False and disabled.traffic is None
     assert (script.sent[4].method, script.sent[4].url.path) == ("PUT", "/v1/host-routes/rte_1/analytics")
     assert script.body(4) == {"enabled": False}
 
@@ -823,6 +842,9 @@ def test_a_sites_analytics_are_read_and_switched_only_for_a_site_of_this_sandbox
     assert script.body(8) == {"enabled": True}
     agental.set_organization_site_analytics(True, informed=True)
     assert script.body(9) == {"enabled": True, "informed": True}
+    legacy = box.site_analytics("rte_1", range="24h")
+    assert legacy.enabled and legacy.traffic is None and legacy.requests == 20
+    assert legacy.visitors_from is None
 
 
 def stop_of(**changes: Any) -> dict[str, Any]:
