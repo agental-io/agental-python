@@ -697,12 +697,12 @@ The output of your sandboxes' commands, their agent conversations and their even
 retention = agental.get_data_retention()
 print(retention.keep_days, retention.choices)  # 30 [1, 7, 30, 90]
 for each in retention.retained:
-    print(each.what, each.kept)  # what agental keeps for periods of its own
+    print(each.what, each.kept)  # how long each kind of data is kept
 
 agental.set_data_retention(7)  # or 1, 30, 90, or None to keep it until the sandbox is deleted
 ```
 
-History older than that is deleted within the hour and cannot be brought back. A deleted sandbox's history goes with it, whatever is set, its events a day later. `last_cleared` says what the last clean-up deleted.
+After sandbox deletion the next clean-up removes command records and conversations. Events are eligible for removal once a day old. Explicitly saved episode results include a separate copy of recent output. A fixed period keeps these results from command completion even after sandbox deletion. Changing the period removes results outside it immediately. Passing `None` immediately removes results from deleted sandboxes. Other expired history goes within the hour. You cannot undo these deletions. `last_cleared` counts command output, conversations and events only.
 
 ## Email
 

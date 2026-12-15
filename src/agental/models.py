@@ -3313,7 +3313,7 @@ class RetentionCleared:
 
 @dataclass
 class RetainedData:
-    """Something agental keeps for a period of its own, which the account does not choose."""
+    """One kind of data agental keeps, and for how long."""
 
     what: str
     kept: str
@@ -3323,7 +3323,7 @@ class RetainedData:
 class DataRetention:
     """How long your sandboxes' history is kept, and what agental keeps besides."""
 
-    #: Days a command's output, a conversation and an event are kept: 1, 7, 30 or 90. None keeps them until the sandbox is deleted.
+    #: Days of history, or None until sandbox deletion. None removes saved results of deleted sandboxes immediately.
     keep_days: int | None
     #: Whether history is deleted on a schedule at all: keep_days is not None.
     enabled: bool
@@ -3331,9 +3331,9 @@ class DataRetention:
     choices: list[int]
     #: What an account that has not chosen keeps.
     default_keep_days: int
-    #: The last clean-up that deleted any of the account's history. None until one has.
+    #: Last clean-up of command output, conversations or events. Excludes saved results. None until one has.
     last_cleared: RetentionCleared | None
-    #: What agental keeps for periods of its own.
+    #: What agental keeps and how the chosen period applies.
     retained: list[RetainedData]
 
 

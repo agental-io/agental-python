@@ -5042,15 +5042,17 @@ class AsyncAgental:
         """How long your sandboxes' history is kept: the output of their commands, their agent conversations and their events.
 
         keep_days is 1, 7, 30 or 90, or None to keep it until the sandbox is deleted; 30
-        until you choose. retained lists what is kept for periods agental sets.
+        until you choose. retained lists what is kept and how the period applies.
         """
         return build(DataRetention, await self._http.run(_core.one(Call("GET", "/v1/data-retention", replay=True))))
 
     async def set_data_retention(self, keep_days: Literal[1, 7, 30, 90] | None) -> DataRetention:
         """Sets how long your sandboxes' history is kept: 1, 7, 30 or 90 days, or None until the sandbox is deleted.
 
-        History older than that is deleted within the hour and cannot be brought back. A
-        deleted sandbox's history is deleted with it, whatever is set, its events a day later.
+        A fixed period keeps explicitly saved episode results and their output from
+        command completion, even after sandbox deletion. A change immediately removes
+        results outside that period. Passing None immediately removes results from
+        deleted sandboxes. Other expired history goes within the hour. Deletions are final.
         """
         body = {"keepDays": keep_days}
         return build(DataRetention, await self._http.run(_core.one(Call("PATCH", "/v1/data-retention", body=body, replay=True))))
