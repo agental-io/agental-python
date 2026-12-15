@@ -27,6 +27,7 @@ from agental import (
     ApiError,
     Egress,
     AsyncAgental,
+    Bucket,
     ExecEvent,
     HiddenVariable,
     JobEvent,
@@ -35,6 +36,8 @@ from agental import (
     PlainVariable,
     ProxyError,
     SendEmailAttachment,
+    TemplateBucket,
+    TemplateBucketInput,
     verify_webhook,
 )
 from agental import GuildWait, Spot
@@ -2461,6 +2464,74 @@ def hook(**changes: Any) -> dict[str, Any]:
         ],
         **changes,
     }
+
+
+def test_buckets_are_listed_read_made_and_deleted_by_name_and_one_still_named_is_refused() -> None:
+    def bucket(name: str, state: str = "ready") -> dict[str, Any]:
+        return {"id": "bkt_0123456789abcdef", "name": name, "region": "eu", "state": state, "createdAt": "2026-12-15T00:00:00.000Z"}
+
+    agental, script = scripted(
+        answer(200, {"buckets": [bucket("datasets")]}),
+        answer(200, bucket("datasets")),
+        answer(201, bucket("results")),
+        answer(201, bucket("models")),
+        answer(200, bucket("results", "deleting")),
+        refusal(409, "bucket_in_use"),
+    )
+    datasets = Bucket(id="bkt_0123456789abcdef", name="datasets", region="eu", state="ready", created_at="2026-12-15T00:00:00.000Z")
+    assert agental.buckets.list() == [datasets]
+    assert agental.buckets.get("data/sets") == datasets
+    assert agental.buckets.create("results").name == "results"
+    assert agental.buckets.create("models", region="eu").name == "models"
+    # A delete gives the bucket as it now is: its files are still being removed.
+    assert agental.buckets.delete("results").state == "deleting"
+    with pytest.raises(ApiError) as in_use:
+        agental.buckets.delete("datasets")
+    assert (in_use.value.status, in_use.value.code) == (409, "bucket_in_use")
+    assert [(one.method, one.url.raw_path) for one in script.sent] == [
+        ("GET", b"/v1/buckets"),
+        ("GET", b"/v1/buckets/data%2Fsets"),
+        ("POST", b"/v1/buckets"),
+        ("POST", b"/v1/buckets"),
+        ("DELETE", b"/v1/buckets/results"),
+        ("DELETE", b"/v1/buckets/datasets"),
+    ]
+    assert (script.body(2), script.body(3)) == ({"name": "results"}, {"name": "models", "region": "eu"})
+
+
+def test_a_templates_buckets_are_read_and_replaced_whole_and_what_was_read_can_be_sent_back() -> None:
+    datasets = {"bucket": "datasets", "bucketId": "bkt_0000000000000001", "readOnly": True, "prefix": None}
+    results = {"bucket": "results", "bucketId": "bkt_0000000000000002", "readOnly": False, "prefix": "runs/{sandbox}"}
+    agental, script = scripted(
+        answer(200, template(buckets=[datasets])),
+        answer(200, {"buckets": [datasets]}),
+        httpx.ConnectError("connection refused"),
+        answer(200, {"buckets": [datasets, results]}),
+        refusal(404, "bucket_not_found"),
+        answer(200, {"buckets": []}),
+    )
+    made = agental.templates.get("tpl_0000000000000002")
+    read = made.buckets()
+    assert read == [TemplateBucket("datasets", "bkt_0000000000000001", True, None)]
+    assert made.info.buckets == read
+    assert (script.sent[1].method, script.sent[1].url.path, script.sent[1].content) == ("GET", "/v1/templates/tpl_0000000000000002/buckets", b"")
+
+    # The API refuses a field it does not take, so a bucket_id that was read is not sent. A lost answer is sent again.
+    whole = {"buckets": [{"bucket": "datasets", "readOnly": True}, {"bucket": "results", "readOnly": False, "prefix": "runs/{sandbox}"}]}
+    kept = made.set_buckets([*read, TemplateBucketInput("results", prefix="runs/{sandbox}")])
+    assert kept == [*read, TemplateBucket("results", "bkt_0000000000000002", False, "runs/{sandbox}")]
+    assert (script.sent[2].method, script.sent[2].url.path, script.body(2)) == ("PUT", "/v1/templates/tpl_0000000000000002/buckets", whole)
+    assert script.body(3) == whole
+    # What the template says of itself follows, and a refusal leaves it as it was.
+    assert made.info.buckets == kept
+    with pytest.raises(ApiError) as gone:
+        made.set_buckets([TemplateBucketInput("gone")])
+    assert (gone.value.status, gone.value.code) == (404, "bucket_not_found")
+    assert made.info.buckets == kept
+
+    assert made.set_buckets([]) == []
+    assert script.body(5) == {"buckets": []}
+    assert made.info.buckets == []
 
 
 def test_webhooks_are_listed_added_read_changed_given_a_new_secret_and_deleted_by_calls_of_their_own() -> None:

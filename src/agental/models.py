@@ -45,6 +45,8 @@ ApiKeyAction = Literal[
     "snapshot.write",
     "template.read",
     "template.write",
+    "bucket.read",
+    "bucket.write",
     "guild.read",
     "guild.write",
     "guild.join",
@@ -1028,6 +1030,18 @@ class TemplateBucket:
 
 
 @dataclass
+class TemplateBucketInput:
+    """A bucket for a template to name, as Template.set_buckets() sends it."""
+
+    #: One of your organization's buckets, by its name or its id, in the region the template's sandboxes run in.
+    bucket: str
+    #: The sandbox may only read and list it. False: it may read and write.
+    read_only: bool = False
+    #: A folder of the bucket the sandbox sees as the whole of it, as "runs/{sandbox}", where {sandbox} is each sandbox's id. None for the whole bucket.
+    prefix: str | None = None
+
+
+@dataclass
 class TemplateInfo:
     """A template as the API reports it: its start, its outbound rule, and the names of its variables and files, never their values."""
 
@@ -1743,6 +1757,21 @@ class JobUsage:
     running_seconds: int
     list_cost_micros: int
     jobs: list[JobUsageLine]
+
+
+@dataclass
+class Bucket:
+    """Files your organization keeps apart from any sandbox, until it deletes the bucket."""
+
+    id: str
+    #: Lower-case letters, digits and hyphens, used once in its organization.
+    name: str
+    #: The region it was made in, and stays in: only sandboxes of that region reach it.
+    region: str
+    #: "ready": in use. "deleting": its delete was asked, its name is free, no sandbox is newly given it, and its files
+    #: are being removed from storage.
+    state: str
+    created_at: str
 
 
 @dataclass

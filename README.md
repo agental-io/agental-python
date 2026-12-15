@@ -441,6 +441,32 @@ template.apply()  # every running sandbox on it, or apply([sandbox.id])
 
 Values are read one at a time with `secrets.get(name)` and `secrets.read_file(path)`; `variables()` and `files()` give names and paths only. `sandbox.set_template(other)` puts a sandbox on another template, which it has from its next command. A template that sandboxes are on cannot be deleted.
 
+## Buckets
+
+A bucket holds files apart from any sandbox, until you delete it. A template names buckets, and every sandbox on it reads and writes them as S3, through the AWS CLI or an AWS SDK you install there, with the profile `agental`:
+
+```python
+from agental import TemplateBucketInput
+
+agental.buckets.create("datasets")  # or region="eu"
+agental.buckets.create("results")
+
+template = agental.templates.create("evals")
+template.set_buckets([
+    TemplateBucketInput("datasets", read_only=True),
+    TemplateBucketInput("results", prefix="runs/{sandbox}"),  # each sandbox has a folder of its own, and sees it as the whole bucket
+])
+# In a sandbox made from it: s3://datasets/... and s3://results/...
+```
+
+- `set_buckets()` sends the whole list each time, at most 8 buckets, and `[]` takes them all off. `template.buckets()` reads it.
+- A sandbox made from the template has its buckets from its first boot. A new bucket takes a minute or two before a sandbox can start with it (`bucket_unavailable` until then).
+- To give a running sandbox its buckets, or end its access to one, set them, then stop it and start it. While a template names a bucket, `apply()` is refused for every running sandbox on it, whatever was changed, and names each in `failed`; `sandbox.set_template(other)` to such a template is refused for a running sandbox too.
+- A bucket can stop working while a sandbox runs. `sandbox.info.buckets_unwritten` then says why; agental tries again, and a stop and a start set it up again.
+- A bucket is in one region for good, and only sandboxes of that region reach it.
+- `buckets.list()`, `get(name)` and `delete(name)`. A delete is for good, every file with it, and is refused with `bucket_in_use` while a template or a sandbox names the bucket.
+- A bucket cannot be reached from outside a sandbox yet.
+
 ## Your own images
 
 Build an image from a Dockerfile that starts `FROM agental` (or `FROM agental:full`), and make sandboxes from it. The folder is packed without what its `.dockerignore` leaves out and without `.git`, uploaded straight to agental's bucket, and built in a sandbox of your own, charged as one.

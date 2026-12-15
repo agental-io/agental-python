@@ -47,6 +47,7 @@ from .models import (
     ApiKeyUsage,
     Billing,
     BrowserState,
+    Bucket,
     Egress,
     SandboxTailnet,
     Tailnet,
@@ -176,6 +177,8 @@ from .models import (
     RunsOnRepository,
     RunsOnSandbox,
     TemplateApplied,
+    TemplateBucket,
+    TemplateBucketInput,
     TemplateInfo,
     TemplateNetwork,
     TemplateSandbox,
@@ -2217,6 +2220,31 @@ class AsyncTemplate:
         self.info.network = rule
         return rule
 
+    async def buckets(self) -> list[TemplateBucket]:
+        """The buckets a sandbox on it reaches as S3, in the order they were set. None were set: an empty list."""
+        body = await self._http.run(_core.one(Call("GET", f"{self._path}/buckets", replay=True)))
+        return [build(TemplateBucket, each) for each in body["buckets"]]
+
+    async def set_buckets(self, buckets: Sequence[TemplateBucketInput | TemplateBucket]) -> list[TemplateBucket]:
+        """Sets the buckets a sandbox on it reaches, in place of the ones it named.
+
+        The whole list is sent each time, at most 8, each bucket once, and [] takes them all
+        off. What buckets() gave can be sent back with a bucket more or less.
+
+        A sandbox made from it has them from its first boot. To give a running one its buckets,
+        or end its access to one, stop it and start it: apply() does neither (see apply).
+        A sandbox reaches only buckets of its own region: a create or start in another is
+        refused with bucket_region_mismatch. It takes a key with template.write and
+        bucket.write, and network.write too for a bucket to write to on a template whose
+        outbound rule is not open.
+        """
+        # Only what the API takes: an entry from buckets() has its bucket_id as well, which it refuses.
+        sent = [json_of(TemplateBucketInput(each.bucket, each.read_only, each.prefix)) for each in buckets]
+        body = await self._http.run(_core.one(Call("PUT", f"{self._path}/buckets", body={"buckets": sent}, replay=True)))
+        kept = [build(TemplateBucket, each) for each in body["buckets"]]
+        self.info.buckets = kept
+        return kept
+
     async def egress(self) -> Egress:
         """Where the web traffic of a sandbox made from it leaves. One that was never set is box: from its server."""
         return build(Egress, await self._http.run(_core.one(Call("GET", f"{self._path}/egress", replay=True))))
@@ -2262,7 +2290,9 @@ class AsyncTemplate:
         """Brings running sandboxes on it up to date with it now: the ones named, or all of them.
 
         Nothing is restarted. A stopped one takes it when it next starts. One whose server
-        did not take the outbound rule is in failed, and is held to the rule it had.
+        did not take the outbound rule is in failed, and is held to the rule it had. While the
+        template names a bucket, every running sandbox is in failed, whatever was changed: stop
+        it and start it.
         """
         body: dict[str, Any] = {} if sandbox_ids is None else {"sandboxIds": list(sandbox_ids)}
         return build(TemplateApplied, await self._http.run(_core.one(Call("POST", f"{self._path}/apply", body=body, replay=True))))
@@ -2485,7 +2515,8 @@ class AsyncSandbox:
         """Puts it on another template of your account.
 
         It has that template's variables and files from its next command, without a
-        restart. Its size, its disk and its own secrets stay.
+        restart. Its size, its disk and its own secrets stay. While it runs, a template that
+        names a bucket is refused with bucket_unavailable: stop it first.
         """
         template_id = template if isinstance(template, str) else template.id
         body = {"templateId": template_id}
@@ -3779,6 +3810,51 @@ class AsyncSnapshots:
         await self._http.run(_core.one(Call("DELETE", f"/v1/snapshots/{quote(snapshot_id, safe='')}")))
 
 
+class AsyncBuckets:
+    """Your organization's buckets: files kept apart from any sandbox, until you delete them.
+
+    A sandbox reads and writes the buckets its template names (Template.set_buckets), as S3 at
+    s3://name/... with the profile agental. A bucket is in one region for its whole life, and
+    only sandboxes of that region reach it. It cannot be reached from outside a sandbox yet.
+
+    A key held to some sandboxes or templates reaches no bucket: list() gives it none.
+    """
+
+    def __init__(self, http: _Http) -> None:
+        self._http = http
+
+    async def list(self) -> list[Bucket]:
+        """Every bucket, by name. One being deleted is not listed."""
+        body = await self._http.run(_core.one(Call("GET", "/v1/buckets", replay=True)))
+        return [build(Bucket, each) for each in body["buckets"]]
+
+    async def get(self, name: str) -> Bucket:
+        """One of your buckets, by its name. One being deleted is bucket_not_found."""
+        return build(Bucket, await self._http.run(_core.one(Call("GET", f"/v1/buckets/{quote(name, safe='')}", replay=True))))
+
+    async def create(self, name: str, *, region: str | None = None) -> Bucket:
+        """Makes an empty bucket.
+
+        Its name is 3 to 63 lower-case letters, digits and hyphens, starting and ending with a
+        letter or digit, and unique in your organization whatever the region
+        (bucket_name_taken). region is where its files are kept for good, as "eu": left out, the
+        default region. A sandbox can start with it a minute or two after it is made; until then
+        its create or start is refused with bucket_unavailable.
+        """
+        body = {"name": name} if region is None else {"name": name, "region": region}
+        return build(Bucket, await self._http.run(_core.one(Call("POST", "/v1/buckets", body=body))))
+
+    async def delete(self, name: str) -> Bucket:
+        """Deletes a bucket and every file in it, for good: there is no undelete.
+
+        Its name is free at once, and it is given back as deleting while its files are removed
+        from storage. Refused with ApiError bucket_in_use, whose message says which, while a
+        template names it or a sandbox has it from its template: take it off with
+        Template.set_buckets(), and stop and start the sandboxes that have it.
+        """
+        return build(Bucket, await self._http.run(_core.one(Call("DELETE", f"/v1/buckets/{quote(name, safe='')}"))))
+
+
 #: How many times a part of a context is sent before the upload is given up, as the agental command sends it.
 _PART_TRIES = 3
 #: How long one part's PUT may go without connecting, sending or answering, in seconds: 64 MiB at about 1 Mbit/s.
@@ -4568,6 +4644,8 @@ class AsyncAgental:
         self.templates = AsyncTemplates(self._http)
         #: Your organization's images, built from a Dockerfile that starts FROM agental, for sandboxes and templates to start from.
         self.images = AsyncImages(self._http)
+        #: Your organization's buckets: files kept until you delete them, which the sandboxes of the templates that name them read and write as S3.
+        self.buckets = AsyncBuckets(self._http)
         #: The account's API keys: what each may do, which sandboxes and templates it reaches, until when, and from where.
         self.api_keys = AsyncApiKeys(self._http)
         #: The account's secrets, sealed here before they are sent so that only agental's servers can open them: templates and sandboxes use them.
