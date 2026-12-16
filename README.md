@@ -708,12 +708,12 @@ agental.delete_telemetry()
 import json
 
 exported = agental.export_account()
-print(exported["account"]["email"], len(exported["sessions"]))
+print(exported["account"]["email"], len(exported["sandboxes"]))
 with open("agental-account.json", "w") as file:
     json.dump(exported, file, indent=2)
 ```
 
-It is everything agental keeps about your account and the person behind it: the account, its sessions with the address and browser each began from, its keys by name, billing, payments, usage, and what it has made. Secrets are named, never given. It works with a key. Closing an account does not: only a person signed in to the console can close one, from Settings.
+It is what agental keeps about your account and the person behind it: the account, its keys by name, billing, payments, usage, and what it has made. Secrets are named, never given. It needs a key made in your own organization: one made in a team is refused with `session_required`. Your sessions, with the address and browser each began from, your support tickets and your keys in teams are only in the export you download signed in to the console, and only there can you close your account, from Settings.
 
 ## How long its history is kept
 
