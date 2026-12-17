@@ -68,13 +68,35 @@ def test_a_connection_is_begun_through_agentals_app_or_one_of_yours_its_link_ans
     assert script.sent[5].url.query == b"user=user%2B123"
 
 
-def test_a_connection_is_begun_through_one_app_or_service_and_nothing_is_sent_for_both_or_neither() -> None:
-    agental, script = scripted()
-    with pytest.raises(AgentalError, match="one of them"):
+def test_a_connection_names_a_service_an_app_or_both_and_nothing_is_sent_for_neither() -> None:
+    agental, script = scripted(answer(201, {**CONNECTION, "app": "GITHUB_APP"}))
+    with pytest.raises(AgentalError, match="or both"):
         agental.connections.connect("GITHUB_TOKEN")
-    with pytest.raises(AgentalError, match="one of them"):
-        agental.connections.connect("GITHUB_TOKEN", service="github", app="MY_APP")
     assert script.sent == []
+    assert agental.connections.connect("GITHUB_TOKEN", service="github", app="GITHUB_APP").app == "GITHUB_APP"
+    assert script.body(0) == {"name": "GITHUB_TOKEN", "service": "github", "app": "GITHUB_APP"}
+
+
+def test_an_app_for_a_listed_service_is_sealed_with_no_addresses_to_that_services_token_host() -> None:
+    kept = {"name": "GITHUB_APP", "usedBy": [], "endUsers": 0, "returnUrls": [], "createdAt": "", "updatedAt": ""}
+    agental, script = scripted(
+        answer(200, {"keys": [SEALED_VECTORS["keys"]["key"]]}),
+        answer(200, {"activeOrganizationId": "org_1"}),
+        answer(200, kept),
+    )
+    apps = connections_of(agental).apps
+    with pytest.raises(AgentalError, match="not both"):
+        apps.put("GITHUB_APP", service="github", client_id="id", client_secret=SECRET, hosts=["api.github.com"])
+    with pytest.raises(AgentalError, match="Give service"):
+        apps.put("GITHUB_APP", client_id="id", client_secret=SECRET)
+    with pytest.raises(AgentalError, match="knows no service gmail .* it knows github"):
+        apps.put("GMAIL_APP", service="gmail", client_id="id", client_secret=SECRET)
+    assert script.sent == []
+    assert apps.put("GITHUB_APP", service="github", client_id="Iv23li", client_secret=SECRET).name == "GITHUB_APP"
+    assert (script.sent[2].method, script.sent[2].url.path) == ("PUT", "/v1/connections/apps/GITHUB_APP")
+    assert all(SECRET.encode() not in sent.content for sent in script.sent)
+    value, token_host = connection_app_value(client_id="Iv23li", client_secret=SECRET, service="github")
+    assert (json.loads(value), token_host) == ({"clientId": "Iv23li", "clientSecret": SECRET}, "github.com")
 
 
 def test_wait_until_connected_answers_the_connection_as_it_is_once_its_time_is_up() -> None:

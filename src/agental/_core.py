@@ -51,6 +51,8 @@ class Call:
     timeout: float = REQUEST_TIMEOUT
     #: Whether the answer is wanted as the bytes it came as, and is not to be read as JSON.
     raw: bool = False
+    #: Refuses redirects for requests that mint or use transfer credentials.
+    no_redirect: bool = False
 
 
 @dataclass

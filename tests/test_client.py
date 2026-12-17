@@ -2029,6 +2029,183 @@ def test_a_guild_is_made_attached_joined_listed_left_and_handed_over_by_calls_of
     assert script.body(5) == {"sandboxId": "sbx_2"}
 
 
+def test_a_guild_holder_shows_job_pause_separately_and_accepts_an_older_response() -> None:
+    holder = {"state": "ready", "reason": None, "sandboxId": "sbx_1", "memberId": "gmb_1", "jobId": "job_1"}
+    role = {"name": "reviewer", "seats": 2, "onDelete": "release", "holder": holder}
+    guild = {"id": "gld_1", "name": "shop", "brief": "", "roles": [role], "form": [], "templates": [], "paused": None, "createdAt": "t", "updatedAt": "t"}
+    paused = {**holder, "jobState": "paused", "jobPausedReason": "Its last 10 runs failed."}
+    agental, _ = scripted(answer(200, guild), answer(200, {**guild, "roles": [{**role, "holder": paused}]}))
+    older = agental.guilds.get("shop").roles[0].holder
+    current = agental.guilds.get("shop").roles[0].holder
+    assert older is not None and older.job_state is None
+    assert current is not None and current.state == "ready"
+    assert (current.job_state, current.job_paused_reason) == ("paused", "Its last 10 runs failed.")
+
+
+def test_role_updates_distinguish_omission_from_clearing_and_identity_instructions_are_set_and_read() -> None:
+    role = {"name": "reviewer", "seats": 2, "onDelete": "release"}
+    guild = {"id": "gld_1", "name": "shop", "brief": "", "roles": [role], "form": [], "templates": [], "paused": None, "createdAt": "t", "updatedAt": "t"}
+    role_instructions = "Check the tests."
+    with_role_instructions = {**guild, "roles": [{**role, "instructions": role_instructions}]}
+    member = {"id": "gmb_1", "name": "Atlas", "role": "reviewer", "answers": {}, "holder": "sandbox", "sandboxId": "sbx_1", "joinedAt": "t"}
+    member_instructions = "Check the payment tests first."
+    with_member_instructions = {**member, "instructions": member_instructions}
+    agental, script = scripted(
+        answer(201, with_role_instructions),
+        answer(200, with_role_instructions),
+        answer(200, guild),
+        answer(200, with_member_instructions),
+        answer(200, {"members": [with_member_instructions]}),
+        answer(200, {"guilds": [{"guild": with_role_instructions, "rolesOpen": None, "held": [with_member_instructions]}]}),
+        answer(200, member),
+    )
+    made = agental.guilds.create("shop", [{"name": "reviewer", "instructions": role_instructions}])
+    assert made.roles[0].instructions == role_instructions
+    updated = agental.guilds.update("shop", roles=[{"name": "reviewer", "seats": 2}])
+    assert updated.roles[0].instructions == role_instructions
+    cleared = agental.guilds.update("shop", roles=[{"name": "reviewer", "instructions": ""}])
+    assert cleared.roles[0].instructions is None
+    assert agental.guilds.set_member_instructions("shop", "gmb_1", member_instructions).instructions == member_instructions
+    assert agental.guilds.members("shop")[0].instructions == member_instructions
+    mine = agental.guilds.mine()[0]
+    assert mine.guild.roles[0].instructions == role_instructions
+    assert mine.held[0].instructions == member_instructions
+    assert agental.guilds.set_member_instructions("shop", "gmb_1", "").instructions is None
+
+    member_path = "/v1/guilds/shop/members/gmb_1/instructions"
+    assert [(one.method, one.url.path) for one in script.sent] == [
+        ("POST", "/v1/guilds"),
+        ("PATCH", "/v1/guilds/shop"),
+        ("PATCH", "/v1/guilds/shop"),
+        ("PUT", member_path),
+        ("GET", "/v1/guilds/shop/members"),
+        ("GET", "/v1/guilds/mine"),
+        ("PUT", member_path),
+    ]
+    assert script.body(0) == {"name": "shop", "roles": [{"name": "reviewer", "instructions": role_instructions}]}
+    assert script.body(1) == {"roles": [{"name": "reviewer", "seats": 2}]}
+    assert script.body(2) == {"roles": [{"name": "reviewer", "instructions": ""}]}
+    assert script.body(3) == {"instructions": member_instructions}
+    assert script.body(6) == {"instructions": ""}
+
+
+def test_guarded_identity_instructions_send_the_prior_text_and_refuse_a_conflict() -> None:
+    member = {"id": "gmb_1", "name": "Atlas", "role": "reviewer", "answers": {}, "holder": "sandbox", "sandboxId": "sbx_1", "joinedAt": "t"}
+    instructions = "Check the payment tests."
+    agental, script = scripted(
+        answer(200, {**member, "instructions": instructions}),
+        refusal(409, "guild_member_instructions_conflict"),
+        httpx.Response(502, text="bad gateway"),
+    )
+    saved = agental.guilds.set_member_instructions("shop", "gmb_1", instructions, expected_instructions="")
+    assert saved.instructions == instructions
+    with pytest.raises(ApiError) as conflict:
+        agental.guilds.set_member_instructions("shop", "gmb_1", "", expected_instructions="old instructions")
+    assert conflict.value.code == "guild_member_instructions_conflict"
+    with pytest.raises(ProxyError):
+        agental.guilds.set_member_instructions("shop", "gmb_1", "", expected_instructions=instructions)
+
+    assert [(one.method, one.url.path) for one in script.sent] == [
+        ("PUT", "/v1/guilds/shop/members/gmb_1/instructions"),
+    ] * 3
+    assert [script.body(index) for index in range(3)] == [
+        {"instructions": instructions, "expectedInstructions": ""},
+        {"instructions": "", "expectedInstructions": "old instructions"},
+        {"instructions": "", "expectedInstructions": instructions},
+    ]
+
+
+def test_a_guild_update_preview_supplies_the_revision_for_a_guarded_edit() -> None:
+    base_revision = "a" * 64
+    revision = "b" * 64
+    plan = {
+        "ok": True, "baseRevision": base_revision, "changes": ["brief"], "problems": [],
+        "guild": {"brief": "Check the tests.", "roles": [], "form": []},
+    }
+    updated = {
+        **plan["guild"], "id": "gld_1", "name": "shop", "templates": [], "paused": None,
+        "createdAt": "t", "updatedAt": "t", "revision": revision,
+    }
+    agental, script = scripted(answer(200, plan), answer(200, updated), httpx.Response(502, text="bad gateway"))
+
+    preview = agental.guilds.plan_update("shop", brief="Check the tests.")
+    assert preview.ok and preview.changes == ["brief"]
+    assert (preview.base_revision, preview.guild.brief) == (base_revision, "Check the tests.")
+    assert agental.guilds.update("shop", brief="Check the tests.", expected_revision=preview.base_revision).revision == revision
+    with pytest.raises(ProxyError):
+        agental.guilds.update("shop", brief="Check the tests.", expected_revision=revision)
+    assert [(one.method, one.url.path) for one in script.sent] == [
+        ("POST", "/v1/guilds/shop/plan"),
+        ("PATCH", "/v1/guilds/shop"),
+        ("PATCH", "/v1/guilds/shop"),
+    ]
+    assert script.body(0) == {"brief": "Check the tests."}
+    assert script.body(1) == {"brief": "Check the tests.", "expectedRevision": base_revision}
+
+
+def test_a_guild_bucket_binding_is_read_set_and_cleared_by_calls_of_their_own() -> None:
+    shared = {
+        "binding": {"bucketId": "bkt_1", "prefix": "results", "region": "eu-central"},
+        "templates": [{"templateId": "tpl_1", "access": "write", "reason": None}],
+    }
+    agental, script = scripted(answer(200, {"binding": None, "templates": None}), answer(200, shared), answer(204))
+    empty = agental.guilds.bucket("shop")
+    assert empty.binding is None and empty.templates is None
+    configured = agental.guilds.set_bucket("shop", "bkt_1", prefix="results")
+    binding = configured.binding
+    assert binding is not None
+    assert (binding.bucket_id, binding.prefix, binding.region) == ("bkt_1", "results", "eu-central")
+    assert configured.templates is not None and configured.templates[0].access == "write"
+    agental.guilds.clear_bucket("shop")
+    assert [(one.method, one.url.path) for one in script.sent] == [
+        ("GET", "/v1/guilds/shop/bucket"),
+        ("PUT", "/v1/guilds/shop/bucket"),
+        ("DELETE", "/v1/guilds/shop/bucket"),
+    ]
+    assert script.body(1) == {"bucketId": "bkt_1", "prefix": "results"}
+
+
+def test_file_paths_are_sent_with_the_answer_and_paged_across_the_guild_or_for_one_request() -> None:
+    file = {
+        "id": "gfl_1", "requestId": "gms_1", "answerId": "gms_2", "memberId": "gmb_1",
+        "bucketId": "bkt_1", "path": "résumé.pdf", "createdAt": "t",
+    }
+    message = {
+        "id": "gms_2", "seq": 2, "channel": "general", "from": {"kind": "member", "memberId": "gmb_1", "name": "Atlas"},
+        "to": None, "toRole": None, "text": "Done.", "createdAt": "t", "kind": "answer", "answers": "gms_1", "request": None,
+    }
+    agental, script = scripted(
+        answer(201, message),
+        answer(200, {"files": [file], "nextCursor": "gfl_1"}),
+        answer(200, {"files": [], "nextCursor": None}),
+        answer(200, {
+            "files": [{**file, "sandboxPath": "results/résumé.pdf"}],
+            "nextCursor": None,
+            "sandboxBucket": "project-results",
+        }),
+    )
+    posted = agental.guilds.post("shop", "Done.", as_="gmb_1", answers="gms_1", retry_key="reply-1", files=["résumé.pdf"])
+    assert posted.id == "gms_2"
+    assert script.body(0) == {"text": "Done.", "as": "gmb_1", "answers": "gms_1", "retryKey": "reply-1", "files": [{"path": "résumé.pdf"}]}
+    page = agental.guilds.files("shop", limit=1)
+    assert page.next_cursor == "gfl_1"
+    assert (page.files[0].bucket_id, page.files[0].path) == ("bkt_1", "résumé.pdf")
+    assert page.sandbox_bucket is None and page.files[0].sandbox_path is None
+    last = agental.guilds.files("shop", cursor=page.next_cursor, limit=1)
+    assert last.files == [] and last.next_cursor is None
+    request_page = agental.guilds.request_files("shop", "gms_1")
+    assert request_page.sandbox_bucket == "project-results"
+    assert request_page.files[0].request_id == "gms_1"
+    assert request_page.files[0].path == "résumé.pdf"
+    assert request_page.files[0].sandbox_path == "results/résumé.pdf"
+    assert [(one.method, one.url.path, dict(one.url.params)) for one in script.sent] == [
+        ("POST", "/v1/guilds/shop/channels/general/messages", {}),
+        ("GET", "/v1/guilds/shop/files", {"limit": "1"}),
+        ("GET", "/v1/guilds/shop/files", {"cursor": "gfl_1", "limit": "1"}),
+        ("GET", "/v1/guilds/shop/requests/gms_1/files", {}),
+    ]
+
+
 def test_a_guild_is_planned_with_one_call_that_makes_nothing_and_its_problems_come_back_as_data() -> None:
     plan = {
         "ok": False,

@@ -29,7 +29,7 @@ from ._core import Answer, Call, Sleep, Steps
 from ._dockerfile import parse_dockerfile
 from ._image_context import PackedContext, list_context, pack_context
 from ._version import __version__
-from .errors import AgentalConnectionError, AgentalError, ApiError
+from .errors import AgentalConnectionError, AgentalError, ApiError, GuildDeliveryError, GuildFileTransferError
 from .models import (
     AgentChoice,
     AuditEntry,
@@ -48,6 +48,9 @@ from .models import (
     Billing,
     BrowserState,
     Bucket,
+    BucketKey,
+    BucketKeyAccess,
+    CreatedBucketKey,
     Egress,
     SandboxTailnet,
     Tailnet,
@@ -59,8 +62,13 @@ from .models import (
     CreatedGuild,
     Guild,
     GuildChannel,
+    GuildBucket,
+    GuildDeliveryFile,
+    GuildFileAccessLevel,
+    GuildFilePage,
     GuildMailList,
     GuildMember,
+    GuildMemberFileAccess,
     GuildMessage,
     GuildTrigger,
     GuildTriggerWithSecret,
@@ -69,6 +77,7 @@ from .models import (
     GuildMessages,
     GuildNotes,
     GuildPlan,
+    GuildUpdatePlan,
     GuildRequests,
     GuildRequestWithAnswer,
     GuildTemplate,
@@ -212,12 +221,12 @@ _TERMINAL_LOG.setLevel(logging.INFO)
 class _Http:
     """Sends requests to the API, and sends again the ones that are safe to."""
 
-    def __init__(self, config: _core.Settings, client: httpx.AsyncClient | None) -> None:
+    def __init__(self, config: _core.Settings, client: httpx.AsyncClient | None, bucket_gateway_origin: str) -> None:
         self.config = config
         self._owned = client is None
         self._client = client or httpx.AsyncClient()
-        #: What the parts of an image's context are sent through, where it is not a transport of the upload's own: set by
-        #: the SDK's tests alone, to stand in for the bucket.
+        self._bucket_gateway_origin = bucket_gateway_origin
+        #: A transport for direct bucket requests, set by the SDK's tests to stand in for the bucket.
         self.bucket_transport: httpx.AsyncBaseTransport | None = None
 
     def _headers(self, call: Call) -> dict[str, str]:
@@ -242,6 +251,7 @@ class _Http:
                     json=None if isinstance(call.body, bytes) else call.body,
                     headers=self._headers(call),
                     timeout=httpx.Timeout(call.timeout, connect=10.0),
+                    follow_redirects=False if call.no_redirect else self._client.follow_redirects,
                 )
                 if response.is_success:
                     body = response.content if call.raw else response.json() if response.content else None
@@ -255,6 +265,62 @@ class _Http:
                 raise failure
             await asyncio.sleep(wait)
             attempt += 1
+
+    async def guild_file_transfer(
+        self,
+        grant: Mapping[str, str],
+        method: str,
+        *,
+        data: bytes | None = None,
+        content_type: str | None = None,
+        range_: str | None = None,
+    ) -> httpx.Response:
+        """Sends a credential for a single Guild file operation to the trusted gateway."""
+        try:
+            url = httpx.URL(grant["url"])
+            gateway = httpx.URL(self._bucket_gateway_origin)
+        except httpx.InvalidURL:
+            raise GuildFileTransferError("Invalid Guild file gateway address.") from None
+        if (
+            url.scheme != "https" or gateway.scheme != "https" or not url.host or url.netloc != gateway.netloc
+            or gateway.raw_path != b"/" or gateway.fragment or gateway.username or gateway.password
+            or url.username or url.password or url.query or url.fragment
+        ):
+            raise GuildFileTransferError("Untrusted Guild file gateway address.")
+        headers = {"Authorization": f"Bearer {grant['token']}"}
+        if content_type is not None:
+            headers["Content-Type"] = content_type
+        if range_ is not None:
+            headers["Range"] = range_
+        request = httpx.Request(
+            method, url, headers=headers, content=data,
+            extensions={"timeout": httpx.Timeout(_core.REQUEST_TIMEOUT, connect=10.0).as_dict()},
+        )
+        # A transport sends only this request. An API client can add auth or cookies, log
+        # the file's URL, fire its event hooks, or follow a redirect.
+        gateway_transport = self.bucket_transport or httpx.AsyncHTTPTransport()
+        try:
+            response = await gateway_transport.handle_async_request(request)
+            try:
+                if not response.is_success:
+                    status = response.status_code
+                    if method == "PUT" and status == 412:
+                        raise GuildFileTransferError(
+                            "A destination path already exists (HTTP 412). Use unused paths for all files "
+                            "and a new retry key. Existing objects are kept.",
+                            status,
+                        )
+                    raise GuildFileTransferError(f"The Guild file gateway refused the transfer (HTTP {status}).", status)
+                await response.aread()
+                return response
+            finally:
+                await response.aclose()
+        except httpx.HTTPError:
+            pass
+        finally:
+            if gateway_transport is not self.bucket_transport:
+                await gateway_transport.aclose()
+        raise GuildFileTransferError("Could not reach the Guild file gateway.")
 
     async def run(self, steps: Steps) -> Any:
         """Does a piece of work: sends what it asks to be sent, and waits where it asks to wait."""
@@ -1488,15 +1554,16 @@ class AsyncConnections:
     ) -> Connection:
         """Begins a connection's sign-in: a new connection, or one of the same name signed in again.
 
-        name is the variable its sandboxes read the token from, as "GITHUB_TOKEN". Give service, a
-        service agental signs in to through its own app ("github"), or app, one of yours kept with
-        apps.put(). With user, it is that user's connection: send them the link yourself, and
+        name is the variable its sandboxes read the token from, as "GITHUB_TOKEN". Give service, as
+        "github", to sign in through agental's own app; service and app, to sign in to that service
+        through an app of yours kept with apps.put(service=...); or app alone, for one kept with its
+        service's addresses. With user, it is that user's connection: send them the link yourself, and
         return_url, one of the app's return_urls, is where their browser goes once the service sent
         it back. Open the answer's sign_in.url in the browser where the person approves it, within
         30 minutes: it works once, and only that browser can finish it. Then wait_until_connected().
         """
-        if (service is None) == (app is None):
-            raise AgentalError("Give service, for agental's own app, or app, for one of yours: one of them.")
+        if service is None and app is None:
+            raise AgentalError("Give service, for agental's own app, app, for one of yours, or both, to sign in to that service through your app.")
         body: dict[str, Any] = {"name": name}
         if service is not None:
             body["service"] = service
@@ -1559,26 +1626,35 @@ class AsyncConnectionAppsApi:
         *,
         client_id: str,
         client_secret: str,
-        authorize_url: str,
-        token_url: str,
-        hosts: Sequence[str],
+        service: str | None = None,
+        authorize_url: str | None = None,
+        token_url: str | None = None,
+        hosts: Sequence[str] | None = None,
         client_auth: Literal["basic", "post"] | None = None,
         authorize_params: Mapping[str, str] | None = None,
         return_urls: Sequence[str] | None = None,
     ) -> ConnectionApp:
         """Keeps an app, in place of one of the same name.
 
-        Its id, secret and service (authorize_url and token_url, https; hosts, where its token may be
+        For a service agental's servers list, give service, as "github": its addresses are agental's
+        own, and connect(service=..., app=...) signs in through the app. For any other, give its
+        addresses, and connect(app=...).
+
+        Its id, secret and, for the latter, service (authorize_url and token_url, https; hosts, where its token may be
         sent from a sandbox; client_auth, "basic" for a service that takes the id and secret as a
         Basic credential, "post" in the body; authorize_params for the service's page) are sealed
         here, for agental's servers alone, as the app's name and for the purpose connection-app, to
         the token host: a server opens it only to sign in or renew there. The plain secret is never
         sent. return_urls are where your users' browsers may be sent on to (https, or http on
         localhost, at most 20); left out, the ones it had are kept. Register the app at its service
-        with list().return_url first. A service agental lists, or signs subscriptions in to, cannot
-        be an app of yours: its addresses are refused once a sign-in begins (409 app_refused), and
-        connect(service=...) signs in to a listed one, as "github".
+        with list().return_url first. The addresses of a service agental lists, or signs subscriptions
+        in to, are refused once a sign-in begins (409 app_refused).
         """
+        if service is not None:
+            if any(each is not None for each in (authorize_url, token_url, hosts, client_auth, authorize_params)):
+                _refuse_app("Give service, for one agental's servers list, or its addresses, for another: not both")
+        elif authorize_url is None or token_url is None or hosts is None:
+            _refuse_app("Give service, for one agental's servers list, as github, or authorize_url, token_url and hosts, for another")
         value, token_host = connection_app_value(
             client_id=client_id,
             client_secret=client_secret,
@@ -1587,6 +1663,7 @@ class AsyncConnectionAppsApi:
             hosts=hosts,
             client_auth=client_auth,
             authorize_params=authorize_params,
+            service=service,
         )
         # One envelope, as the API keeps one: during a change of key, agental's servers seal the
         # apps sealed to the old key again to the new.
@@ -1604,6 +1681,20 @@ class AsyncConnectionAppsApi:
 # As the box takes an app's value (deploy/box/hidden-proxy/connect.go serviceOf, defined, publicHTTPS):
 # checked here, since the API cannot open it, and an app the box refuses is only found out when a sign-in begins.
 _CLIENT_ID = re.compile(r"[\x21-\x7E]{1,256}")
+#: The host an app's secret is sent to, for each service agental's servers list. Held here and not
+#: asked of the API, whose answer would otherwise say where the secret may go. The repository's
+#: test/connection-services.test.ts holds it to the servers' own list.
+_LISTED_TOKEN_HOSTS = {
+    "github": "github.com",
+    "linear": "api.linear.app",
+    "gitlab": "gitlab.com",
+    "jira": "auth.atlassian.com",
+    "asana": "app.asana.com",
+    "hubspot": "api.hubapi.com",
+    "dropbox": "api.dropboxapi.com",
+    "airtable": "airtable.com",
+    "pagerduty": "identity.pagerduty.com",
+}
 _APP_HOST = re.compile(r"(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 _APP_PATH = re.compile(r"(/[A-Za-z0-9._~-]+)*/?")
 _APP_PARAM = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -1615,15 +1706,17 @@ def connection_app_value(
     *,
     client_id: str,
     client_secret: str,
-    authorize_url: str,
-    token_url: str,
-    hosts: Sequence[str],
+    authorize_url: str | None = None,
+    token_url: str | None = None,
+    hosts: Sequence[str] | None = None,
     client_auth: str | None = None,
     authorize_params: Mapping[str, str] | None = None,
+    service: str | None = None,
 ) -> tuple[str, str]:
     """What an app's envelope holds, as the box reads it (connect.go connectApp), and the token host
     it is sealed for: the only host the box sends the secret to. Raises AgentalError, before anything
-    is sealed or sent, for what the box would refuse once a sign-in begins."""
+    is sealed or sent, for what the box would refuse once a sign-in begins. With service, the app
+    is for one the boxes list: it holds no address, and _LISTED_TOKEN_HOSTS says its token host."""
     if not isinstance(client_id, str) or not _CLIENT_ID.fullmatch(client_id):
         _refuse_app("A client id is one word of printable characters, at most 256")
     if not isinstance(client_secret, str):
@@ -1636,12 +1729,17 @@ def connection_app_value(
         raise AgentalError("A client secret holds a broken character (a lone surrogate). Nothing was sent.") from None
     if not 8 <= secret_bytes <= 4096:
         _refuse_app("A client secret is 8 to 4096 bytes")
+    if service is not None:
+        if service not in _LISTED_TOKEN_HOSTS:
+            _refuse_app(f"This SDK knows no service {service} that agental's servers list: it knows {', '.join(_LISTED_TOKEN_HOSTS)}. Give another service by its addresses")
+        return json.dumps({"clientId": client_id, "clientSecret": client_secret}, separators=(",", ":")), _LISTED_TOKEN_HOSTS[service]
     token = _service_address(token_url, "token_url")
     authorize = _service_address(authorize_url, "authorize_url")
     # As the box matches them: a host sealed as "API.example.com" would never match.
     # ASCII first: str.lower() folds some other letters into ASCII ones, as the Kelvin sign into k.
-    plain_hosts = all(isinstance(host, str) and host.isascii() for host in hosts)
-    kept_hosts = list(dict.fromkeys(host.strip().lower() for host in hosts)) if plain_hosts else []
+    named = list(hosts or ())
+    plain_hosts = all(isinstance(host, str) and host.isascii() for host in named)
+    kept_hosts = list(dict.fromkeys(host.strip().lower() for host in named)) if plain_hosts else []
     if not 1 <= len(kept_hosts) <= 16 or not all(_APP_HOST.fullmatch(host) for host in kept_hosts):
         _refuse_app("hosts names 1 to 16 hosts its token may be sent to, each a name as api.example.com or *.example.com")
     if client_auth is not None and client_auth not in ("basic", "post"):
@@ -1655,16 +1753,16 @@ def connection_app_value(
             f"authorize_params holds at most 8, each named in lowercase letters, digits and _, none of {', '.join(_APP_OWN_PARAMS)}, "
             "with a value of printable characters and no space, quote or backslash"
         )
-    service: dict[str, Any] = {"authorizeUrl": authorize[0], "tokenUrl": token[0], "hosts": kept_hosts}
+    defined: dict[str, Any] = {"authorizeUrl": authorize[0], "tokenUrl": token[0], "hosts": kept_hosts}
     if client_auth is not None:
-        service["clientAuth"] = client_auth
+        defined["clientAuth"] = client_auth
     if authorize_params is not None:
-        service["authorizeParams"] = params
-    value = json.dumps({"clientId": client_id, "clientSecret": client_secret, "service": service}, separators=(",", ":"))
+        defined["authorizeParams"] = params
+    value = json.dumps({"clientId": client_id, "clientSecret": client_secret, "service": defined}, separators=(",", ":"))
     return value, token[1]
 
 
-def _service_address(raw: str, field: str) -> tuple[str, str]:
+def _service_address(raw: str | None, field: str) -> tuple[str, str]:
     """A service's address as the box takes one (connect.go publicHTTPS): https to a named host on
     the usual port, with no user, query or fragment, and a path written plainly. Gives it with its
     host in lower case, as the box matches it, and the host."""
@@ -1736,7 +1834,10 @@ class AsyncGuilds:
         return [build(RefusedGuildCall, call) for call in body.get("calls", [])]
 
     async def create(self, name: str, roles: Sequence[Mapping[str, Any]], *, brief: str | None = None, form: Sequence[Mapping[str, Any]] | None = None) -> Guild:
-        """Makes a guild: roles as {"name", "seats"?, "onDelete"?}, a form as {"key", "label", "kind", "choices"?, "required"?}. A key with guild.write."""
+        """Makes a guild with roles as {"name", "seats"?, "onDelete"?, "instructions"?} and an optional brief and form.
+
+        Each form field takes {"key", "label", "kind", "choices"?, "required"?}. Requires guild.write.
+        """
         body: dict[str, Any] = {"name": name, "roles": list(roles)}
         if brief is not None:
             body["brief"] = brief
@@ -1810,8 +1911,15 @@ class AsyncGuilds:
     async def get(self, name: str) -> Guild:
         return build(Guild, await self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}", replay=True))))
 
-    async def update(self, name: str, *, brief: str | None = None, roles: Sequence[Mapping[str, Any]] | None = None, form: Sequence[Mapping[str, Any]] | None = None) -> Guild:
-        """Changes its brief, roles or form, each taken whole. Its name never changes."""
+    async def plan_update(
+        self,
+        name: str,
+        *,
+        brief: str | None = None,
+        roles: Sequence[Mapping[str, Any]] | None = None,
+        form: Sequence[Mapping[str, Any]] | None = None,
+    ) -> GuildUpdatePlan:
+        """Previews a guild edit. Apply the reviewed edit with expected_revision set to the plan's base_revision."""
         body: dict[str, Any] = {}
         if brief is not None:
             body["brief"] = brief
@@ -1819,7 +1927,35 @@ class AsyncGuilds:
             body["roles"] = list(roles)
         if form is not None:
             body["form"] = list(form)
-        return build(Guild, await self._http.run(_core.one(Call("PATCH", f"/v1/guilds/{quote(name, safe='')}", body=body, replay=True))))
+        path = f"/v1/guilds/{quote(name, safe='')}/plan"
+        return build(GuildUpdatePlan, await self._http.run(_core.one(Call("POST", path, body=body, replay=True))))
+
+    async def update(
+        self,
+        name: str,
+        *,
+        brief: str | None = None,
+        roles: Sequence[Mapping[str, Any]] | None = None,
+        form: Sequence[Mapping[str, Any]] | None = None,
+        expected_revision: str | None = None,
+    ) -> Guild:
+        """Replaces the brief, the full list of roles or the form when supplied.
+
+        For a retained role, omit instructions to keep them or pass an empty string to clear them.
+        Set expected_revision to require the guild definition you read or previewed.
+        """
+        body: dict[str, Any] = {}
+        if brief is not None:
+            body["brief"] = brief
+        if roles is not None:
+            body["roles"] = list(roles)
+        if form is not None:
+            body["form"] = list(form)
+        if expected_revision is not None:
+            body["expectedRevision"] = expected_revision
+        # A guarded edit can advance the revision before its response reaches the caller.
+        call = Call("PATCH", f"/v1/guilds/{quote(name, safe='')}", body=body, replay=expected_revision is None)
+        return build(Guild, await self._http.run(_core.one(call)))
 
     async def set_runner(
         self,
@@ -1888,7 +2024,7 @@ class AsyncGuilds:
         await self._http.run(_core.one(Call("DELETE", f"/v1/guilds/{quote(name, safe='')}/sandboxes/{quote(sandbox_id, safe='')}")))
 
     async def mine(self) -> builtins.list[MyGuild]:
-        """For an agent: the guilds it may join, with the roles open to it, and the identities it holds. Read it at each start."""
+        """The guilds an agent may join, the roles open to it, and the identities it holds with their instructions. Read it at each start."""
         answer = await self._http.run(_core.one(Call("GET", "/v1/guilds/mine", replay=True)))
         return [build(MyGuild, each) for each in answer["guilds"]]
 
@@ -1897,12 +2033,45 @@ class AsyncGuilds:
         body: dict[str, Any] = {"name": identity, "role": role}
         if answers is not None:
             body["answers"] = dict(answers)
-        return build(JoinedGuildMember, await self._http.run(_core.one(Call("POST", f"/v1/guilds/{quote(name, safe='')}/members", body=body))))
+        response = await self._http.run(_core.one(Call("POST", f"/v1/guilds/{quote(name, safe='')}/members", body=body)))
+        joined = build(JoinedGuildMember, response)
+        joined._remember_member_token(response.get("memberToken"))
+        return joined
 
     async def members(self, name: str) -> builtins.list[GuildMember]:
-        """The guild's identities, as they joined."""
+        """The guild's identities. Their instructions are included for callers who can manage the guild."""
         answer = await self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/members", replay=True)))
         return [build(GuildMember, each) for each in answer["members"]]
+
+    async def set_member_instructions(
+        self, name: str, member_id: str, instructions: str, *, expected_instructions: str | None = None,
+    ) -> GuildMember:
+        """Replaces one identity's instructions. Pass an empty string to clear them. Requires guild.write.
+
+        Set expected_instructions to require an exact match with the current text. Use an empty string when unset.
+        """
+        path = f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}/instructions"
+        body = {"instructions": instructions}
+        if expected_instructions is not None:
+            body["expectedInstructions"] = expected_instructions
+        # A guarded edit can change the instructions before its response reaches the caller.
+        call = Call("PUT", path, body=body, replay=expected_instructions is None)
+        return build(GuildMember, await self._http.run(_core.one(call)))
+
+    async def member_file_access(self, name: str, member_id: str) -> GuildMemberFileAccess:
+        """Reads a joined identity's external file access."""
+        path = f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}/file-access"
+        return build(GuildMemberFileAccess, await self._http.run(_core.one(Call("GET", path, replay=True))))
+
+    async def set_member_file_access(
+        self, name: str, member_id: str, access: GuildFileAccessLevel, *, expected_binding_revision: int | None = _UNSET,
+    ) -> GuildMemberFileAccess:
+        """Sets a joined identity's external file access. Use "none" to revoke it."""
+        path = f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}/file-access"
+        body: dict[str, Any] = {"access": access}
+        if expected_binding_revision is not _UNSET:
+            body["expectedBindingRevision"] = expected_binding_revision
+        return build(GuildMemberFileAccess, await self._http.run(_core.one(Call("PUT", path, body=body))))
 
     async def leave(self, name: str, member_id: str) -> None:
         """Ends an identity: an agent its own, a person any."""
@@ -1910,6 +2079,24 @@ class AsyncGuilds:
 
     def _channel(self, name: str, channel: str | None) -> str:
         return f"/v1/guilds/{quote(name, safe='')}/channels/{quote((channel or 'general').removeprefix('#'), safe='')}"
+
+    async def bucket(self, name: str) -> GuildBucket:
+        """Reads the shared bucket binding and, with template.read, its templates' access. Requires guild.read and bucket.read."""
+        path = f"/v1/guilds/{quote(name, safe='')}/bucket"
+        return build(GuildBucket, await self._http.run(_core.one(Call("GET", path, replay=True))))
+
+    async def set_bucket(self, name: str, bucket_id: str, *, prefix: str | None = None) -> GuildBucket:
+        """Sets the shared folder. Requires guild.write and bucket.write."""
+        body: dict[str, Any] = {"bucketId": bucket_id}
+        if prefix is not None:
+            body["prefix"] = prefix
+        path = f"/v1/guilds/{quote(name, safe='')}/bucket"
+        return build(GuildBucket, await self._http.run(_core.one(Call("PUT", path, body=body))))
+
+    async def clear_bucket(self, name: str) -> None:
+        """Clears the shared bucket binding. Requires guild.write and bucket.write."""
+        path = f"/v1/guilds/{quote(name, safe='')}/bucket"
+        await self._http.run(_core.one(Call("DELETE", path)))
 
     async def channels(self, name: str) -> builtins.list[GuildChannel]:
         """The guild's channels, with the seq of each one's newest message. Every guild has general."""
@@ -1929,6 +2116,7 @@ class AsyncGuilds:
         retry_key: str | None = None,
         channel: str | None = None,
         waits_for: GuildWait | None = None,
+        files: Sequence[str] | None = None,
     ) -> GuildMessage:
         """Posts a message, in general unless channel says: to everyone, to identities (to), or to a role (to_role).
 
@@ -1939,6 +2127,9 @@ class AsyncGuilds:
 
             await agental.guilds.post("shop", "Wake me when CI on #12 ends.", as_=me.id, request=True,
                                       waits_for=GuildWait(subject="github:acme/shop#12", event="workflow_run.completed"))
+
+        To attach file references to an answer from a sandbox, pass files as paths relative to the guild's shared folder.
+        This requires as_, answers, retry_key and write access to the files through the sandbox's bucket grant.
         """
         body: dict[str, Any] = {"text": text}
         if as_ is not None:
@@ -1955,8 +2146,47 @@ class AsyncGuilds:
             body["retryKey"] = retry_key
         if waits_for is not None:
             body["waitsFor"] = {"subject": waits_for.subject, **({} if waits_for.event is None else {"event": waits_for.event})}
+        if files is not None:
+            body["files"] = [{"path": path} for path in files]
         call = Call("POST", f"{self._channel(name, channel)}/messages", body=body, replay=retry_key is not None)
         return build(GuildMessage, await self._http.run(_core.one(call)))
+
+    async def deliver(
+        self, name: str, request_id: str, text: str, *, as_: str, files: Sequence[GuildDeliveryFile], retry_key: str,
+    ) -> GuildMessage:
+        """Uploads local files and answers a request under a joined identity's token.
+
+        Use the same retry_key and file paths to resume after a failure. Only pending files
+        are sent on a retry. If an upload returns HTTP 412, use unused paths for all files
+        and a new retry_key.
+        """
+        by_path = {file.path: file for file in files}
+        if not 1 <= len(files) <= 16 or len(by_path) != len(files) or not retry_key.strip():
+            raise AgentalError("Guild delivery needs 1 to 16 distinct file paths and a retry key.")
+        path = f"/v1/guilds/{quote(name, safe='')}/requests/{quote(request_id, safe='')}"
+        references = [{"path": file.path} for file in files]
+        body = {"as": as_, "retryKey": retry_key, "files": references}
+        call = Call("POST", f"{path}/file-uploads", body=body, no_redirect=True, replay=True)
+        attempt = await self._http.run(_core.one(call))
+        request = build(GuildRequestWithAnswer, await self._http.run(_core.one(Call("GET", path, no_redirect=True, replay=True))))
+        if attempt["alreadyDelivered"]:
+            if request.answer is not None:
+                return request.answer
+            raise AgentalError("The previous Guild delivery's answer is unavailable.")
+        confirmed: builtins.list[str] = builtins.list(attempt["completedPaths"])
+        granted_paths = [*confirmed, *(upload["path"] for upload in attempt["uploads"])]
+        if not attempt["transferId"] or len(granted_paths) != len(by_path) or set(granted_paths) != set(by_path):
+            raise AgentalError("The Guild upload grants do not match the requested files.")
+        try:
+            for upload in attempt["uploads"]:
+                file = by_path[upload["path"]]
+                await self._http.guild_file_transfer(upload, "PUT", data=file.data, content_type=file.content_type)
+                confirmed.append(file.path)
+            body = {**body, "answers": request_id, "text": text, "transferId": attempt["transferId"]}
+            call = Call("POST", f"{self._channel(name, request.request.channel)}/messages", body=body, no_redirect=True, replay=True)
+            return build(GuildMessage, await self._http.run(_core.one(call)))
+        except AgentalError as error:
+            raise GuildDeliveryError(tuple(confirmed), error) from error
 
     async def read(
         self, name: str, *, as_: str | None = None, after: int | None = None, wait: int | None = None, limit: int | None = None, channel: str | None = None
@@ -1981,6 +2211,36 @@ class AsyncGuilds:
         """
         query = {} if as_ is None else {"as": as_}
         return build(GuildRequests, await self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/requests", query=query, replay=True))))
+
+    async def files(self, name: str, *, as_: str | None = None, cursor: str | None = None, limit: int | None = None) -> GuildFilePage:
+        """Lists file references in the guild. Use next_cursor to continue."""
+        path = f"/v1/guilds/{quote(name, safe='')}/files"
+        query = {key: str(value) for key, value in {"as": as_, "cursor": cursor, "limit": limit}.items() if value is not None}
+        return build(GuildFilePage, await self._http.run(_core.one(Call("GET", path, query=query, replay=True))))
+
+    async def request_files(
+        self, name: str, request_id: str, *, as_: str | None = None, cursor: str | None = None, limit: int | None = None,
+    ) -> GuildFilePage:
+        """Lists file references for one request. Use next_cursor to continue."""
+        path = f"/v1/guilds/{quote(name, safe='')}/requests/{quote(request_id, safe='')}/files"
+        query = {key: str(value) for key, value in {"as": as_, "cursor": cursor, "limit": limit}.items() if value is not None}
+        return build(GuildFilePage, await self._http.run(_core.one(Call("GET", path, query=query, replay=True))))
+
+    async def fetch_file(self, name: str, file_id: str, *, as_: str | None = None, range_: str | None = None) -> bytes:
+        """Reads the bytes of a private file reference. Pass range_, for example "bytes=0-4095", for part of a file."""
+        return (await self._open_file(name, file_id, "GET", as_=as_, range_=range_)).content
+
+    async def head_file(self, name: str, file_id: str, *, as_: str | None = None) -> Mapping[str, str]:
+        """Reads the storage headers of a private file reference."""
+        return (await self._open_file(name, file_id, "HEAD", as_=as_)).headers
+
+    async def _open_file(
+        self, name: str, file_id: str, method: str, *, as_: str | None, range_: str | None = None,
+    ) -> httpx.Response:
+        path = f"/v1/guilds/{quote(name, safe='')}/files/{quote(file_id, safe='')}/transfer"
+        body = {"method": method} if as_ is None else {"method": method, "as": as_}
+        grant = await self._http.run(_core.one(Call("POST", path, body=body, no_redirect=True)))
+        return await self._http.guild_file_transfer(grant, method, range_=range_)
 
     async def request(self, name: str, request_id: str) -> GuildRequestWithAnswer:
         """A request by its ID, open or closed, with its answer once it has one. Reading it marks nothing."""
@@ -3815,7 +4075,7 @@ class AsyncBuckets:
 
     A sandbox reads and writes the buckets its template names (Template.set_buckets), as S3 at
     s3://name/... with the profile agental. A bucket is in one region for its whole life, and
-    only sandboxes of that region reach it. It cannot be reached from outside a sandbox yet.
+    only sandboxes of that region reach it. External S3 clients use their own bucket keys.
 
     A key held to some sandboxes or templates reaches no bucket: list() gives it none.
     """
@@ -3853,6 +4113,30 @@ class AsyncBuckets:
         Template.set_buckets(), and stop and start the sandboxes that have it.
         """
         return build(Bucket, await self._http.run(_core.one(Call("DELETE", f"/v1/buckets/{quote(name, safe='')}"))))
+
+    async def list_keys(self) -> builtins.list[BucketKey]:
+        """Lists external S3 keys for this organization. Requires bucket.keys."""
+        body = await self._http.run(_core.one(Call("GET", "/v1/bucket-keys", replay=True)))
+        return [build(BucketKey, each) for each in body["keys"]]
+
+    async def create_key(self, name: str, *, access: BucketKeyAccess, bucket_ids: Sequence[str] | None) -> CreatedBucketKey:
+        """Creates an external S3 key. Pass None to select ready buckets in the gateway's region at creation."""
+        call = Call("POST", "/v1/bucket-keys", no_redirect=True, body={
+            "name": name, "access": access, "bucketIds": None if bucket_ids is None else list(bucket_ids),
+        })
+        body = await self._http.run(_core.one(call))
+        return CreatedBucketKey(build(BucketKey, body), body["secretAccessKey"])
+
+    async def rotate_key(self, key_id: str) -> CreatedBucketKey:
+        """Replaces an external S3 key's credentials and immediately invalidates the previous pair."""
+        path = f"/v1/bucket-keys/{quote(key_id, safe='')}/rotate"
+        body = await self._http.run(_core.one(Call("POST", path, no_redirect=True)))
+        return CreatedBucketKey(build(BucketKey, body), body["secretAccessKey"])
+
+    async def revoke_key(self, key_id: str) -> None:
+        """Revokes an external S3 key."""
+        path = f"/v1/bucket-keys/{quote(key_id, safe='')}"
+        await self._http.run(_core.one(Call("DELETE", path, no_redirect=True)))
 
 
 #: How many times a part of a context is sent before the upload is given up, as the agental command sends it.
@@ -4625,6 +4909,7 @@ class AsyncAgental:
     with on this computer (npx agental@latest) is used, for the API it signed in to. A request that is safe to send again is sent again up to
     max_retries times, retry_delay seconds apart at the least, and what is waited for is
     looked at every poll_interval seconds.
+    bucket_gateway_origin is the trusted HTTPS origin for Guild file transfers.
     """
 
     def __init__(
@@ -4636,8 +4921,9 @@ class AsyncAgental:
         retry_delay: float = 1.0,
         poll_interval: float = 2.0,
         http_client: httpx.AsyncClient | None = None,
+        bucket_gateway_origin: str = "https://s3.agental.io",
     ) -> None:
-        self._http = _Http(_core.settings(api_key, base_url, max_retries, retry_delay, poll_interval), http_client)
+        self._http = _Http(_core.settings(api_key, base_url, max_retries, retry_delay, poll_interval), http_client, bucket_gateway_origin)
         self.sandboxes = AsyncSandboxes(self._http)
         self.snapshots = AsyncSnapshots(self._http)
         #: What sandboxes are made as and held to: a start, the variables and files every sandbox on one gets, and what it may reach.

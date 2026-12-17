@@ -7,7 +7,7 @@ import re
 import types
 import typing
 from dataclasses import dataclass, field
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal, NoReturn, TypeVar
 
 #: A size's name: tiny, small, medium, large or xlarge, or one of your organization's own (sizes() lists them).
 Size = str
@@ -47,6 +47,7 @@ ApiKeyAction = Literal[
     "template.write",
     "bucket.read",
     "bucket.write",
+    "bucket.keys",
     "guild.read",
     "guild.write",
     "guild.join",
@@ -228,7 +229,7 @@ class Connection:
     user: str | None
     #: The app it signs in through: one of yours, or agental:<service> for agental's own.
     app: str
-    #: The service it signs in to through agental's own app, as "github"; None for one through an app of yours.
+    #: The service it signs in to, one agental's servers list, as "github"; None where only your app defines the service.
     service: str | None
     #: none, signing_in, signed_in or signed_out.
     state: str
@@ -306,13 +307,17 @@ class GuildRunner:
 class GuildRoleHolder:
     """The sandbox agental keeps for a role with a runner: it joins in the role and is woken by each request to it."""
 
-    #: making, ready (asleep or at work) or failed.
+    #: making, ready (its sandbox and identity were set up) or failed.
     state: Literal["making", "ready", "failed"]
     #: Why it is failed, said to the person; None otherwise.
     reason: str | None
     sandbox_id: str | None
     member_id: str | None
     job_id: str | None
+    #: Current job state in the full guild view, where the holder's sandbox and identity were set up.
+    job_state: Literal["enabled", "paused", "missing"] | None = None
+    #: Why the job paused itself, where a reason is available.
+    job_paused_reason: str | None = None
 
 
 @dataclass
@@ -336,6 +341,8 @@ class GuildRole:
     runner: GuildRunner | None = None
     #: The sandbox that serves the role, where it has a runner; None to an agent or a key held to some sandboxes or templates.
     holder: GuildRoleHolder | None = None
+    #: Instructions for every identity of this role, if set.
+    instructions: str | None = None
 
 
 @dataclass
@@ -380,6 +387,8 @@ class Guild:
     updated_at: str
     #: Its mail: the organization's people mail an identity or a role, and each mail becomes a request. None where the deployment offers no mail.
     mail: GuildMailDomain | None = None
+    #: Current revision, visible to managers with full reach.
+    revision: str | None = field(default=None, kw_only=True)
 
 
 @dataclass
@@ -451,6 +460,26 @@ class GuildPlan:
 
 
 @dataclass
+class PlannedGuildUpdate:
+    """The proposed definition of an existing guild."""
+
+    brief: str
+    roles: list[GuildRole]
+    form: list[GuildFormField]
+
+
+@dataclass
+class GuildUpdatePlan:
+    """The result of previewing a guild edit."""
+
+    ok: bool
+    base_revision: str
+    changes: list[Literal["brief", "roles", "form"]]
+    problems: list[GuildProblem]
+    guild: PlannedGuildUpdate
+
+
+@dataclass
 class GuildMember:
     """An identity in a guild, and who holds it: a sandbox, an agent outside agental, or None while it is vacant."""
 
@@ -463,6 +492,8 @@ class GuildMember:
     joined_at: str
     #: Its address in the guild's mail domain: mail to it becomes a request to it, waiting for whoever holds it. None where there is none.
     address: str | None = None
+    #: Instructions for this identity, if set and visible to the caller.
+    instructions: str | None = field(default=None, kw_only=True)
 
 
 @dataclass
@@ -477,7 +508,23 @@ class GuildWaiting:
 class JoinedGuildMember(GuildMember):
     """An identity as it was just joined, with what was asked of it before it came."""
 
+    __slots__ = ("__member_token",)
+
     waiting: GuildWaiting | None = None
+
+    @property
+    def member_token(self) -> str | None:
+        """The outside identity's token, returned when joining."""
+        try:
+            return self.__member_token
+        except AttributeError:
+            return None
+
+    def _remember_member_token(self, token: str | None) -> None:
+        self.__member_token = token
+
+    def __getstate__(self) -> dict[str, Any]:
+        return dict(vars(self))
 
 
 @dataclass
@@ -557,6 +604,84 @@ class GuildMessage:
     approval_id: str | None = None
     #: For a request that waits on an event from outside, what it waits on; a call of the guild's address with its subject answers it.
     waits_for: GuildWait | None = None
+
+
+@dataclass
+class GuildBucketBinding:
+    """The bucket and fixed shared folder bound to the guild. None for prefix means the bucket root."""
+
+    bucket_id: str
+    prefix: str | None
+    region: str
+
+
+@dataclass
+class GuildBucketTemplate:
+    """A template's access to the guild's shared folder."""
+
+    template_id: str
+    access: Literal["none", "read", "write", "unknown"]
+    reason: Literal["bucket_not_granted", "region_mismatch", "prefix_mismatch", "sandbox_specific", "region_unknown"] | None
+
+
+@dataclass
+class GuildBucket:
+    """The guild's shared bucket binding and its templates' access, when visible to the caller."""
+
+    binding: GuildBucketBinding | None
+    templates: list[GuildBucketTemplate] | None
+
+
+@dataclass
+class GuildFileReference:
+    """An answer's reference to a file, with its path relative to the guild's shared folder."""
+
+    id: str
+    request_id: str
+    answer_id: str
+    member_id: str
+    bucket_id: str
+    path: str
+    created_at: str
+    #: Object key relative to the calling sandbox's effective bucket grant, when it lists files with a sandbox token.
+    sandbox_path: str | None = None
+
+
+GuildFileAccessLevel = Literal["none", "read", "write"]
+
+
+@dataclass
+class GuildFileAccessBinding:
+    bucket_id: str
+    prefix: str | None
+
+
+@dataclass
+class GuildMemberFileAccess:
+    """A joined identity's access and the current binding to which it applies."""
+
+    access: GuildFileAccessLevel
+    binding: GuildFileAccessBinding | None
+    binding_revision: int | None
+
+
+@dataclass
+class GuildDeliveryFile:
+    """Bytes to deliver under a path relative to the Guild's shared folder."""
+
+    path: str
+    data: bytes = field(repr=False)
+    content_type: str | None = None
+
+
+@dataclass
+class GuildFilePage:
+    """A page of file references. Pass next_cursor as cursor for the page after it."""
+
+    files: list[GuildFileReference]
+    next_cursor: str | None
+    #: Bucket name to use at the gateway, when the caller lists files with a sandbox token.
+    sandbox_bucket: str | None = None
 
 
 @dataclass
@@ -1757,6 +1882,40 @@ class JobUsage:
     running_seconds: int
     list_cost_micros: int
     jobs: list[JobUsageLine]
+
+
+BucketKeyAccess = Literal["read", "write"]
+
+
+@dataclass
+class BucketKey:
+    """An external S3 key's metadata, without its secret."""
+
+    id: str
+    access_key_id: str
+    name: str
+    access: BucketKeyAccess
+    #: None represents the buckets that were ready in the gateway's region at creation.
+    bucket_ids: list[str] | None
+    created_at: str
+    rotated_at: str | None
+
+
+class CreatedBucketKey:
+    """A new S3 credential. The secret is available only through the explicit getter."""
+
+    __slots__ = ("key", "__secret_access_key")
+
+    def __init__(self, key: BucketKey, secret_access_key: str) -> None:
+        self.key = key
+        self.__secret_access_key = secret_access_key
+
+    @property
+    def secret_access_key(self) -> str:
+        return self.__secret_access_key
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("An external S3 key's secret is not pickled.")
 
 
 @dataclass
