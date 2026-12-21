@@ -43,16 +43,24 @@ _AEAD_ID = 0x0002
 _INFO = b"agental sealed secret v1"
 _AAD_LABEL = "agental sealed secret aad v1"
 _KEY_MESSAGE_LABEL = "agental sealing key v1"
+_KEY_MESSAGE_LABEL_V2 = "agental sealing key v2"
+_GROUP_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
+_RFC3339_UTC_SECONDS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
 
 
-class SealingKey(TypedDict):
-    """A sealing key's public half as GET /v1/secrets/key publishes it."""
-
+class _SealingKeyRequired(TypedDict):
     kid: str
     suite: str
-    owner: str
+    owner: str  # "agental" for hosted boxes, "test" for region test servers, or an organization id
     publicKey: str
     signature: str
+
+
+class SealingKey(_SealingKeyRequired, total=False):
+    """A sealing key's public half as GET /v1/secrets/key publishes it."""
+
+    seq: int
+    notAfter: str
 
 
 class SealedEnvelope(TypedDict):
@@ -101,15 +109,55 @@ def seal_with_ephemeral_for_tests(
     return _seal_with(key, value, hosts, org, name, purpose, sealed_at, X25519PrivateKey.from_private_bytes(_from_b64(ephemeral_private)))
 
 
-def verify_sealing_key(key: SealingKey, roots: Sequence[str] = ROOT_PUBLIC_KEYS) -> None:
-    """Raise SealingError unless one of the root keys signed this sealing key, and its id and suite
-    fit it."""
+def verify_sealing_key(
+    key: SealingKey,
+    roots: Sequence[str] = ROOT_PUBLIC_KEYS,
+    *,
+    now: Optional[datetime] = None,
+) -> None:
+    """Raise SealingError unless one of the root keys signed this sealing key, and its id, suite,
+    owner, and (for v2) seq/notAfter fit it."""
     kid = key["kid"]
     if key["suite"] != SEALED_SUITE:
         raise SealingError(f"sealing key {kid} is for suite {key['suite']}, not {SEALED_SUITE}")
     # The signed text joins the fields with newlines, so none may hold one.
     if any(not field or "\n" in field or "\x00" in field for field in (kid, key["owner"], key["publicKey"], key["signature"])):
         raise SealingError(f"sealing key {kid} has an empty field or one holding a newline")
+    if not _GROUP_NAME.match(key["owner"]):
+        raise SealingError(f"sealing key {kid} has invalid owner {key['owner']}")
+    seq = key.get("seq")
+    not_after = key.get("notAfter")
+    if seq is not None and (isinstance(seq, bool) or not isinstance(seq, int) or seq < 0):
+        raise SealingError(f"sealing key {kid} must have an integer seq >= 1")
+    if not_after is not None and not isinstance(not_after, str):
+        raise SealingError(f"sealing key {kid} notAfter must be a string")
+    has_seq = seq is not None and seq != 0
+    has_not_after = not_after is not None and not_after != ""
+    if has_seq != has_not_after:
+        raise SealingError(f"sealing key {kid} must include both seq and notAfter, or neither")
+    if not has_seq and key["owner"] == "test":
+        raise SealingError(f"sealing key {kid} for group test must include seq and notAfter")
+    if has_seq:
+        assert isinstance(seq, int) and isinstance(not_after, str)
+        if seq < 1:
+            raise SealingError(f"sealing key {kid} must have an integer seq >= 1")
+        if not _RFC3339_UTC_SECONDS.match(not_after):
+            raise SealingError(f"sealing key {kid} notAfter {not_after} is not RFC 3339 UTC to the second")
+        try:
+            exp = datetime.strptime(not_after, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except ValueError as err:
+            raise SealingError(f"sealing key {kid} notAfter {not_after} is not a valid calendar time") from err
+        current = now if now is not None else datetime.now(timezone.utc)
+        if exp <= current:
+            raise SealingError(f"sealing key {kid} has expired at {not_after}")
+    if key["owner"] not in ("agental", "test"):
+        for root in roots:
+            try:
+                canonical = _to_b64(_from_b64(root))
+            except SealingError:
+                continue
+            if canonical in ROOT_PUBLIC_KEYS:
+                raise SealingError(f"organization sealing key {kid} for {key['owner']} cannot be signed by agental's root key")
     public_key = _from_b64(key["publicKey"])
     if len(public_key) != 32:
         raise SealingError(f"sealing key {kid} is not a 32-byte X25519 key")
@@ -129,7 +177,11 @@ def verify_sealing_key(key: SealingKey, roots: Sequence[str] = ROOT_PUBLIC_KEYS)
 
 
 def sealing_key_message(key: SealingKey) -> str:
-    """The text the root key signs for a sealing key."""
+    """The text the root key signs for a sealing key. v2 keys bind monotonic seq and bounded notAfter."""
+    seq = key.get("seq")
+    not_after = key.get("notAfter")
+    if (isinstance(seq, int) and not isinstance(seq, bool) and seq > 0) or (isinstance(not_after, str) and not_after != ""):
+        return "\n".join([_KEY_MESSAGE_LABEL_V2, key["kid"], key["suite"], key["owner"], key["publicKey"], str(seq or 0), not_after or ""])
     return "\n".join([_KEY_MESSAGE_LABEL, key["kid"], key["suite"], key["owner"], key["publicKey"]])
 
 
@@ -154,8 +206,10 @@ def _seal_with(
     sealed_at: Optional[str],
     ephemeral: X25519PrivateKey,
 ) -> SealedEnvelope:
-    if key["owner"] != "agental" and key["owner"] != org:
+    if key["owner"] not in ("agental", "test") and key["owner"] != org:
         raise SealingError(f"sealing key {key['kid']} holds {key['owner']}'s secrets, not {org}'s")
+    if key["owner"] == "test" and purpose not in ("variable", "tailscale-oauth"):
+        raise SealingError(f"sealing key {key['kid']} for group test holds only variable and tailscale-oauth secrets, not {purpose}")
     if not org or not name:
         raise SealingError("a secret needs its organization and its name")
     if purpose not in SEALED_PURPOSES:
@@ -229,6 +283,9 @@ def _from_b64(text: str) -> bytes:
     if not re.fullmatch(r"[A-Za-z0-9_-]*", text):
         raise SealingError("not base64url")
     try:
-        return base64.b64decode(text + "=" * (-len(text) % 4), altchars=b"-_", validate=True)
+        data = base64.b64decode(text + "=" * (-len(text) % 4), altchars=b"-_", validate=True)
     except ValueError as error:
         raise SealingError("not base64url") from error
+    if _to_b64(data) != text:
+        raise SealingError("not base64url")
+    return data

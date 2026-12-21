@@ -42,9 +42,12 @@ from agental import (
 )
 from agental import GuildWait, Spot
 from agental import __version__ as agental_version
+from agental import models
 from agental.models import json_of
 
 ID = "sbx_0123456789abcdef"
+# A made-up secret, never a real one, to look for where it must not be.
+SHOWN_ONCE_SECRET = "ag_synthetic_secret_that_must_not_print"
 
 
 def sandbox(**changes: Any) -> dict[str, Any]:
@@ -3960,6 +3963,50 @@ def test_an_account_secret_is_sealed_here_for_the_organization_then_made_or_set_
     assert b"ghp_9876543210" not in script.sent[6].content
 
 
+def test_an_account_secret_ignores_test_keys_by_default_seals_when_opted_in_and_rejects_test_only() -> None:
+    import base64
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from agental._sync import _seal_for_account
+    from agental.sealed import sealing_key_message
+
+    key = SEALED_VECTORS["keys"]["key"]
+    other_pub = SEALED_VECTORS["keys"]["orgKey"]
+    seed = base64.urlsafe_b64decode(SEALED_VECTORS["root"]["seed"] + "=")
+    root = Ed25519PrivateKey.from_private_bytes(seed)
+    unsigned = {"kid": other_pub["kid"], "suite": other_pub["suite"], "owner": "test", "publicKey": other_pub["publicKey"], "seq": 1, "notAfter": "2029-12-19T00:00:00Z"}
+    sig = base64.urlsafe_b64encode(root.sign(sealing_key_message(unsigned).encode())).rstrip(b"=").decode()
+    test_key = {**unsigned, "signature": sig}
+
+    # Default (no opt-in): ignores test_key and seals solely to key (SEC-SEAL-1, SEC-SEAL-3).
+    a_default, s_default = scripted(answer(200, {"keys": [test_key, key]}), answer(200, {"activeOrganizationId": "org_1"}), answer(201, KEPT_SECRET))
+    account_secrets_of(a_default).set("GITHUB_TOKEN", "ghp_0123456789", hosts=["api.github.com"])
+    assert [e["kid"] for e in s_default.body(2)["sealed"]] == [key["kid"]]
+
+    # Opted in: seals variable and tailscale-oauth to [key, test_key] in exact order.
+    a_opt, s_opt = scripted(answer(200, {"keys": [test_key, key]}), answer(200, {"activeOrganizationId": "org_1"}), answer(201, KEPT_SECRET))
+    AccountSecrets(a_opt._http, [SEALED_VECTORS["root"]["publicKey"]], allow_test_key=True).set("GITHUB_TOKEN", "ghp_0123456789", hosts=["api.github.com"])
+    assert [e["kid"] for e in s_opt.body(2)["sealed"]] == [key["kid"], test_key["kid"]]
+
+    a_ts, _ = scripted(answer(200, {"keys": [test_key, key]}), answer(200, {"activeOrganizationId": "org_1"}))
+    ts_env = _seal_for_account(a_ts._http, [SEALED_VECTORS["root"]["publicKey"]], "TAILSCALE_OAUTH", "tskey-client-1", ["api.tailscale.com"], "tailscale-oauth", allow_test_key=True)
+    assert [e["kid"] for e in ts_env] == [key["kid"], test_key["kid"]]
+
+    a2, _ = scripted(answer(200, {"keys": [test_key, key]}), answer(200, {"activeOrganizationId": "org_1"}))
+    app_env = _seal_for_account(a2._http, [SEALED_VECTORS["root"]["publicKey"]], "MY_APP", "secret-val", ["github.com"], "connection-app", allow_test_key=True)
+    assert [e["kid"] for e in app_env] == [key["kid"]]
+
+    a3, _ = scripted(answer(200, {"keys": [test_key, key]}), answer(200, {"activeOrganizationId": "org_1"}))
+    code_env = _seal_for_account(a3._http, [SEALED_VECTORS["root"]["publicKey"]], "CLAUDE_CODE_OAUTH_TOKEN", "code#s", ["platform.claude.com"], "sign-in-code", allow_test_key=True)
+    assert [e["kid"] for e in code_env] == [key["kid"]]
+
+    # test-only response (zero agental keys) is rejected even when opted in.
+    a_only, _ = scripted(answer(200, {"keys": [test_key]}))
+    with pytest.raises(AgentalError, match="no key of agental's servers"):
+        _seal_for_account(a_only._http, [SEALED_VECTORS["root"]["publicKey"]], "GITHUB_TOKEN", "ghp_0123456789", ["api.github.com"], "variable", allow_test_key=True)
+
+
 def test_an_account_secret_is_not_sent_when_short_with_no_key_of_agentals_or_a_key_no_known_root_signed() -> None:
     key = SEALED_VECTORS["keys"]["key"]
     agental, script = scripted(
@@ -4230,6 +4277,51 @@ def test_no_object_of_the_sdk_shows_the_api_key_in_repr_vars_or_a_pickle() -> No
     for name, root in roots.items():
         walk(root, name)
     assert len(seen) > 20, "the walk reached the objects that hold the client"
+
+
+@pytest.mark.parametrize(
+    ("model", "answer_with_secret", "read"),
+    [
+        (models.CreatedApiKey, {"id": "key_1", "name": "ci", "secret": SHOWN_ONCE_SECRET}, lambda made: made.secret),
+        (models.JobTriggerWithSecret, {"trigger": {"id": "trg_1"}, "secret": SHOWN_ONCE_SECRET}, lambda made: made.secret),
+        (models.GuildTriggerWithSecret, {"trigger": {"id": "gtr_1"}, "secret": SHOWN_ONCE_SECRET}, lambda made: made.secret),
+        (models.Webhook, {"id": "wh_1", "deliveries": [], "signingSecret": SHOWN_ONCE_SECRET}, lambda made: made.signing_secret),
+        (models.ServerToJoin, {"server": {"id": "box_1"}, "join": {"token": SHOWN_ONCE_SECRET, "expiresAt": "t", "installCommand": f"(echo AGENTAL_JOIN_TOKEN={SHOWN_ONCE_SECRET}; curl -fsSL https://agental.io/server) | sudo bash"}}, lambda made: made.join.token),
+        (models.CreatedGuild, {"id": "gld_1", "triggers": [{"trigger": {"id": "gtr_1"}, "secret": SHOWN_ONCE_SECRET}]}, lambda made: made.triggers[0].secret),
+    ],
+)
+def test_a_secret_given_once_is_read_on_purpose_and_never_printed_logged_dumped_or_pickled(model: type, answer_with_secret: dict[str, Any], read: Any) -> None:
+    """#3665, SEC-KEY-2: a new API key, trigger secret, webhook signing secret or server join token is read from its property, and nowhere else."""
+    import copy
+    import dataclasses
+    import json
+    import logging
+    import pickle
+
+    made = models.build(model, answer_with_secret)
+    assert read(made) == SHOWN_ONCE_SECRET
+
+    shown = {
+        "repr": repr(made),
+        "str": str(made),
+        "f-string": f"{made}",
+        "vars": repr(vars(made)),
+        "asdict": repr(dataclasses.asdict(made)),
+        "json of asdict": json.dumps(dataclasses.asdict(made), default=str),
+        "logging": logging.Formatter("%(message)s").format(logging.makeLogRecord({"msg": "made %r", "args": (made,)})),
+        "pickle": repr(pickle.dumps(made)),
+    }
+    for how, text in shown.items():
+        assert SHOWN_ONCE_SECRET not in text, f"{how} shows the secret"
+
+    # An unpickled answer or a deep copy has no secret, and says so rather than answering with something else.
+    for again in (pickle.loads(pickle.dumps(made)), copy.deepcopy(made)):
+        assert again == made
+        if isinstance(again, models.Webhook):
+            assert again.signing_secret is None
+        else:
+            with pytest.raises(AttributeError, match="leave the secret out"):
+                read(again)
 
 
 def test_the_api_key_is_never_pickled_not_even_with_the_settings_alone() -> None:

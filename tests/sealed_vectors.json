@@ -257,5 +257,1082 @@
       "name": "TAILSCALE_OAUTH",
       "purpose": "variable"
     }
-  ]
+  ],
+  "v2Now": "2026-12-19T12:00:00Z",
+  "v2Keys": {
+    "agental": {
+      "kid": "sk_aaa8fff703b50b2297f4f6e1",
+      "suite": "x25519-hkdf-sha256-aes256gcm",
+      "owner": "agental",
+      "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+      "seq": 2,
+      "notAfter": "2027-12-19T12:00:00Z",
+      "signature": "tk7EKR8I1zmFqUka25plDTEJQ-NMW7SBf9ouOF0WhTQxTvix8YYbadrjhQM3qpgZI8WHMsQ-v6Djjnfbau7MCg"
+    },
+    "test": {
+      "kid": "sk_aaa8fff703b50b2297f4f6e1",
+      "suite": "x25519-hkdf-sha256-aes256gcm",
+      "owner": "test",
+      "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+      "seq": 1,
+      "notAfter": "2027-12-19T12:00:00Z",
+      "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+    },
+    "org": {
+      "kid": "sk_4457134794559182226754e9",
+      "suite": "x25519-hkdf-sha256-aes256gcm",
+      "owner": "org_0123456789abcdef",
+      "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+      "seq": 3,
+      "notAfter": "2027-12-19T12:00:00Z",
+      "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+    }
+  },
+  "refusedV2Keys": [
+    {
+      "why": "expired notAfter",
+      "key": {
+        "kid": "sk_4457134794559182226754e9",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "owner": "org_0123456789abcdef",
+        "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+        "seq": 3,
+        "notAfter": "2026-12-18T12:00:00Z",
+        "signature": "_ML5Jv8X9gsIeS-gRuQV9q7bNIu-Ud0GOAmnYcFYRDOBLDkx5ZIsLYLdNu_df3PFgF0Hhl2wzAaP9HDaQMU8DQ"
+      }
+    },
+    {
+      "why": "seq zero with notAfter",
+      "key": {
+        "kid": "sk_4457134794559182226754e9",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "owner": "org_0123456789abcdef",
+        "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+        "seq": 0,
+        "notAfter": "2027-12-19T12:00:00Z",
+        "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+      }
+    },
+    {
+      "why": "missing notAfter with seq",
+      "key": {
+        "kid": "sk_4457134794559182226754e9",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "owner": "org_0123456789abcdef",
+        "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+        "seq": 3,
+        "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+      }
+    },
+    {
+      "why": "tampered seq",
+      "key": {
+        "kid": "sk_4457134794559182226754e9",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "owner": "org_0123456789abcdef",
+        "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+        "seq": 4,
+        "notAfter": "2027-12-19T12:00:00Z",
+        "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+      }
+    },
+    {
+      "why": "v1 test key",
+      "key": {
+        "kid": "sk_aaa8fff703b50b2297f4f6e1",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "owner": "test",
+        "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+        "signature": "5fySxLBl_Hp3AsPAGmDUq5m7uemO5g3euI2PHCfxYN2efinoykSvPVOt0tyD14oPiNPJSYM8OdFRUY07Oj0jAw"
+      }
+    },
+    {
+      "why": "invalid calendar date 2027-02-30",
+      "key": {
+        "kid": "sk_4457134794559182226754e9",
+        "suite": "x25519-hkdf-sha256-aes256gcm",
+        "owner": "org_0123456789abcdef",
+        "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+        "seq": 3,
+        "notAfter": "2027-02-30T00:00:00Z",
+        "signature": "NsDr8Hum9W4YnT5iwmeHl1TN-2PzfYTyahYOdNCXitgXdnto1D2Tsn8TYiOpOSnludzCRfyJo9Qg0AH4q-YBBw"
+      }
+    }
+  ],
+  "rekor": {
+    "productionLogCheck": {
+      "origin": "log2025-1.rekor.sigstore.dev",
+      "publicKey": "t8rlp1knGwjfbcXAYPYAkn0XiLz1x8O4t0YkEhie244",
+      "expectedLogIdBase64": "zxGZFVvd0FEmjR8WrFwMdcAJ9vtaY/QXf44Y1wUeP6A="
+    },
+    "testLog": {
+      "seed": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+      "origin": "test-log.rekor.example",
+      "publicKey": "d3bocLkzVPKgskwj8qNsxOgOIjIYwbl5Jv3QGDlqK5s",
+      "logId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4=",
+      "validFrom": "2025-01-01T00:00:00Z"
+    },
+    "validProofs": [
+      {
+        "name": "size-1-org-own-only",
+        "key": {
+          "kid": "sk_4457134794559182226754e9",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "org_0123456789abcdef",
+          "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+          "seq": 3,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "625d3936b6cc68adde9956b6be2c3bb85e26ab79eca902f19d4badd55446b068",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "own_only",
+            "sealingKey": {
+              "kid": "sk_4457134794559182226754e9",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "org_0123456789abcdef",
+              "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+              "seq": 3,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiI5Sm1EYTU1WU05T1hzMDFaMnY2WnU3OGw5SUlxazZCTURPR3E1ZGNiZ2JaMmdtdGd3SmxURDd4TGVzYUhNYWFtRHoxWEhrMjAyRlQ0N3ZiTW02dW94UT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiU3kyL3ZNZHowODN6THMraW05N0tTbytmRHBtVG5oTUN5cjFWT05EMEhjK0FZRVFEeSswTFJSMFpjNGt5bVVXRWFpNkdIRDV5bzBGenR6R3RuQURvQXc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 0,
+            "treeSize": 1,
+            "rootHash": "VCxGvfK1jHEYcOxOwuA6nCH+KupU3K69OW5KxecGeKA=",
+            "hashes": [],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n1\nVCxGvfK1jHEYcOxOwuA6nCH+KupU3K69OW5KxecGeKA=\n\n— test-log.rekor.example CEbkFjdTD1KydeGDpBKeWVZ/jwn5SdRAMkUqQXLSYzxPD5gtjnhQDOCJJXqbB6/ajFgIVkis0j85vLgdY+zuXVeSzQs=\n"
+            }
+          }
+        }
+      },
+      {
+        "name": "size-2-agental-hosted",
+        "key": {
+          "kid": "sk_aaa8fff703b50b2297f4f6e1",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "agental",
+          "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+          "seq": 2,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "tk7EKR8I1zmFqUka25plDTEJQ-NMW7SBf9ouOF0WhTQxTvix8YYbadrjhQM3qpgZI8WHMsQ-v6Djjnfbau7MCg"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "325bad520f3f073e476cf915298a00a73f3e1af9a499c5607e6cf5ddce854a38",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "hosted",
+            "sealingKey": {
+              "kid": "sk_aaa8fff703b50b2297f4f6e1",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "agental",
+              "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+              "seq": 2,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "tk7EKR8I1zmFqUka25plDTEJQ-NMW7SBf9ouOF0WhTQxTvix8YYbadrjhQM3qpgZI8WHMsQ-v6Djjnfbau7MCg"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiJ5RngyZUNpVEF6aHlPWE9VT292TVduZHlmZk1FUW12YXIyMUluNnF0ejN0dlRyUUFYaC96bXJaa0xxQjRZclk2dkFNbUg1SHRBaXV6MDZ2MHplaXUzQT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiWEg5c0tXcGM0MzVjM1Bnd0w3Y3VNcHQrZjI0UVQzVnZuSUdJUUlNZ0lPam9kUWVsY0JWdTc2bisvM25ybzlMbFZ1UHZ0amVKTi9MWGk3dVhOcm0vRFE9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 1,
+            "treeSize": 2,
+            "rootHash": "9gPUpOVMYzGPZ7sGiVd5AdbUxuGL8+xHpKFmE/SJFBQ=",
+            "hashes": [
+              "BC6Fpy9aIGTwqMwANJFg/S7O3ruozKJGbiTHBEzcEQc="
+            ],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n2\n9gPUpOVMYzGPZ7sGiVd5AdbUxuGL8+xHpKFmE/SJFBQ=\n\n— test-log.rekor.example CEbkFnETYM2a9ZrybrRqO4DKFTGBRajABTuJwus8UqVWUfCwMMq6nz3fQvjbIq3B4zqi2VTGtFGPbBG5vOkLG+7nmgg=\n"
+            }
+          }
+        }
+      },
+      {
+        "name": "size-5-test-hosted",
+        "key": {
+          "kid": "sk_aaa8fff703b50b2297f4f6e1",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "test",
+          "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+          "seq": 1,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "hosted",
+            "sealingKey": {
+              "kid": "sk_aaa8fff703b50b2297f4f6e1",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "test",
+              "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+              "seq": 1,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiJDaEIrQ3htRXM4blY1d0ExNzdzS21iajFpUWltUlJoczU5MWRla1pSUnRzWlRXUmZpOGxnU1YraVYyRUcyeVpaLzAwYkJ3QTltSldxVy9GRlNjRWZmUT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiL2R3Y2tBZ1ZCS1NTbE84ekM3QllKU05MbGFWaDB3akNUd2ltRlBtcndvMUxLaE5jNXp0UGlqaURiV2xLRzlwaEVBTjZJZjNxREtLNnYvcjQ5MXRpRGc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 3,
+            "treeSize": 5,
+            "rootHash": "xc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=",
+            "hashes": [
+              "j+e0NaoFMoJnhFgRW/oPlhCTv9/c+N6rxvClBJ7mFa4=",
+              "3OwPwZ8HHpyTuyLf46hWGoOis1Lv2mtN71dW/MRL+hU=",
+              "71CLpMV9Kj8i2nvTF1Y7+3uAitScpgMaLFIE/8GKoS0="
+            ],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n5\nxc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=\n\n— test-log.rekor.example CEbkFulbvMkR3Qvr5YFxSADSZWrkVB06mAqH3VaA7V93ydsMck955dSEpC17wT5lMcyaaJffZAxW3huPJGiiGurVmAI=\n"
+            }
+          }
+        }
+      },
+      {
+        "name": "size-7-org-dual-witness-and-alt-signer-sha256",
+        "key": {
+          "kid": "sk_4457134794559182226754e9",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "org_0123456789abcdef",
+          "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+          "seq": 3,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "625d3936b6cc68adde9956b6be2c3bb85e26ab79eca902f19d4badd55446b068",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "dual",
+            "sealingKey": {
+              "kid": "sk_4457134794559182226754e9",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "org_0123456789abcdef",
+              "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+              "seq": 3,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl8yNTYiLCJkaWdlc3QiOiJFOExuOTZUdlpVZS9mVWdKakVieVBSaE5PM3Q3VmJxUVJKcmhpdXJ6OVJRPSJ9LCJzaWduYXR1cmUiOnsiY29udGVudCI6IkUvalVxR2xvWmpwUkVUMnZuSFNZaVJMYmxzNkMvWE4xZjV0NDRUdjJZK1JaNG5Ham9CZnQ0SWxuaklpRGRHKzhRcDR1MnhLajJxSW1xcmExeE1xUENBPT0iLCJ2ZXJpZmllciI6eyJwdWJsaWNLZXkiOnsicmF3Qnl0ZXMiOiJNQ293QlFZREsyVndBeUVBUDNjSTFmWE1LOFl6dFowck9pN1pMblI1SWd4dkNLM2lDTDY4MkZnS3VUcz0ifSwia2V5RGV0YWlscyI6IlBLSVhfRUQyNTUxOV9QSCJ9fX19fQ==",
+          "inclusionProof": {
+            "logIndex": 5,
+            "treeSize": 7,
+            "rootHash": "SkZzlosVDAPnyZEikUs5ltIXKbCp4q0cJA0sP/vuvNI=",
+            "hashes": [
+              "M0/NoqqwKj5aTzR0uM/pne+OObq25+EXOqnSDUPEmYE=",
+              "tiALzs3+axrkmsk6/ehi82nQIKCnkDzCT3+kZ3zPhLE=",
+              "ycN2xN/ynomHlxw/qaMI6HvFpxnKHv9SFuIwfWwkDoM="
+            ],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n7\nSkZzlosVDAPnyZEikUs5ltIXKbCp4q0cJA0sP/vuvNI=\nTimestamp: 1766145600\n\n— test-log.rekor.example CEbkFoxs+GoE8W1RxB1zE7LMHgDtF0ba6dTqRn572J9AvELCtf20w3Y5xcH1xQ8efgJqIvCHkpKNbbBcaW4c4vBeGwY=\n— witness.example B6QuobrghMxJbk3kuf3VgQ0wK+IdCoXkNLq8sCOEpzvdM61zgtTKdtTrYI85hEDgI8Z+VG+iFE/50aTZyyqJ9MGWXAY=\n"
+            }
+          }
+        },
+        "allowedLogSigners": [
+          "MCowBQYDK2VwAyEAP3cI1fXMK8YztZ0rOi7ZLnR5IgxvCK3iCL682FgKuTs="
+        ]
+      }
+    ],
+    "refusedProofs": [
+      {
+        "why": "tampered checkpoint signature",
+        "key": {
+          "kid": "sk_aaa8fff703b50b2297f4f6e1",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "test",
+          "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+          "seq": 1,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "hosted",
+            "sealingKey": {
+              "kid": "sk_aaa8fff703b50b2297f4f6e1",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "test",
+              "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+              "seq": 1,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiJDaEIrQ3htRXM4blY1d0ExNzdzS21iajFpUWltUlJoczU5MWRla1pSUnRzWlRXUmZpOGxnU1YraVYyRUcyeVpaLzAwYkJ3QTltSldxVy9GRlNjRWZmUT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiL2R3Y2tBZ1ZCS1NTbE84ekM3QllKU05MbGFWaDB3akNUd2ltRlBtcndvMUxLaE5jNXp0UGlqaURiV2xLRzlwaEVBTjZJZjNxREtLNnYvcjQ5MXRpRGc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 3,
+            "treeSize": 5,
+            "rootHash": "xc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=",
+            "hashes": [
+              "j+e0NaoFMoJnhFgRW/oPlhCTv9/c+N6rxvClBJ7mFa4=",
+              "3OwPwZ8HHpyTuyLf46hWGoOis1Lv2mtN71dW/MRL+hU=",
+              "71CLpMV9Kj8i2nvTF1Y7+3uAitScpgMaLFIE/8GKoS0="
+            ],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n5\nxc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=\n\n— test-log.rekor.example CEbkFulbvMkR3Qvr5YFxSADSZWrkVB06mAqH3VaA7V93ydsMck955dSEpC17wT5lMcyaaJffZAxW3huPJGiiGurVmAM=\n"
+            }
+          }
+        }
+      },
+      {
+        "why": "wrong 4-byte key hint",
+        "key": {
+          "kid": "sk_aaa8fff703b50b2297f4f6e1",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "test",
+          "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+          "seq": 1,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "hosted",
+            "sealingKey": {
+              "kid": "sk_aaa8fff703b50b2297f4f6e1",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "test",
+              "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+              "seq": 1,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiJDaEIrQ3htRXM4blY1d0ExNzdzS21iajFpUWltUlJoczU5MWRla1pSUnRzWlRXUmZpOGxnU1YraVYyRUcyeVpaLzAwYkJ3QTltSldxVy9GRlNjRWZmUT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiL2R3Y2tBZ1ZCS1NTbE84ekM3QllKU05MbGFWaDB3akNUd2ltRlBtcndvMUxLaE5jNXp0UGlqaURiV2xLRzlwaEVBTjZJZjNxREtLNnYvcjQ5MXRpRGc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 3,
+            "treeSize": 5,
+            "rootHash": "xc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=",
+            "hashes": [
+              "j+e0NaoFMoJnhFgRW/oPlhCTv9/c+N6rxvClBJ7mFa4=",
+              "3OwPwZ8HHpyTuyLf46hWGoOis1Lv2mtN71dW/MRL+hU=",
+              "71CLpMV9Kj8i2nvTF1Y7+3uAitScpgMaLFIE/8GKoS0="
+            ],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n5\nxc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=\n\n— test-log.rekor.example 90bkFulbvMkR3Qvr5YFxSADSZWrkVB06mAqH3VaA7V93ydsMck955dSEpC17wT5lMcyaaJffZAxW3huPJGiiGurVmAI=\n"
+            }
+          }
+        }
+      },
+      {
+        "why": "untrusted checkpoint origin",
+        "key": {
+          "kid": "sk_aaa8fff703b50b2297f4f6e1",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "test",
+          "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+          "seq": 1,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "hosted",
+            "sealingKey": {
+              "kid": "sk_aaa8fff703b50b2297f4f6e1",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "test",
+              "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+              "seq": 1,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiJDaEIrQ3htRXM4blY1d0ExNzdzS21iajFpUWltUlJoczU5MWRla1pSUnRzWlRXUmZpOGxnU1YraVYyRUcyeVpaLzAwYkJ3QTltSldxVy9GRlNjRWZmUT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiL2R3Y2tBZ1ZCS1NTbE84ekM3QllKU05MbGFWaDB3akNUd2ltRlBtcndvMUxLaE5jNXp0UGlqaURiV2xLRzlwaEVBTjZJZjNxREtLNnYvcjQ5MXRpRGc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 3,
+            "treeSize": 5,
+            "rootHash": "xc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=",
+            "hashes": [
+              "j+e0NaoFMoJnhFgRW/oPlhCTv9/c+N6rxvClBJ7mFa4=",
+              "3OwPwZ8HHpyTuyLf46hWGoOis1Lv2mtN71dW/MRL+hU=",
+              "71CLpMV9Kj8i2nvTF1Y7+3uAitScpgMaLFIE/8GKoS0="
+            ],
+            "checkpoint": {
+              "envelope": "evil-log.rekor.example\n5\nxc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=\n\n— evil-log.rekor.example FsIb3/lhDSFAgz/89TDDeOOzCWySZYomuJYjmc4fJOwNhnVetjGKa7KcTY1uanTUF+rOOOGi5hBwis7MtTQVbFKHBww=\n"
+            }
+          }
+        }
+      },
+      {
+        "why": "wrong sibling hash",
+        "key": {
+          "kid": "sk_aaa8fff703b50b2297f4f6e1",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "test",
+          "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+          "seq": 1,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "hosted",
+            "sealingKey": {
+              "kid": "sk_aaa8fff703b50b2297f4f6e1",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "test",
+              "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+              "seq": 1,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiJDaEIrQ3htRXM4blY1d0ExNzdzS21iajFpUWltUlJoczU5MWRla1pSUnRzWlRXUmZpOGxnU1YraVYyRUcyeVpaLzAwYkJ3QTltSldxVy9GRlNjRWZmUT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiL2R3Y2tBZ1ZCS1NTbE84ekM3QllKU05MbGFWaDB3akNUd2ltRlBtcndvMUxLaE5jNXp0UGlqaURiV2xLRzlwaEVBTjZJZjNxREtLNnYvcjQ5MXRpRGc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 3,
+            "treeSize": 5,
+            "rootHash": "xc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=",
+            "hashes": [
+              "jue0NaoFMoJnhFgRW/oPlhCTv9/c+N6rxvClBJ7mFa4=",
+              "3OwPwZ8HHpyTuyLf46hWGoOis1Lv2mtN71dW/MRL+hU=",
+              "71CLpMV9Kj8i2nvTF1Y7+3uAitScpgMaLFIE/8GKoS0="
+            ],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n5\nxc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=\n\n— test-log.rekor.example CEbkFulbvMkR3Qvr5YFxSADSZWrkVB06mAqH3VaA7V93ydsMck955dSEpC17wT5lMcyaaJffZAxW3huPJGiiGurVmAI=\n"
+            }
+          }
+        }
+      },
+      {
+        "why": "extra trailing inclusion hash",
+        "key": {
+          "kid": "sk_aaa8fff703b50b2297f4f6e1",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "test",
+          "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+          "seq": 1,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "hosted",
+            "sealingKey": {
+              "kid": "sk_aaa8fff703b50b2297f4f6e1",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "test",
+              "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+              "seq": 1,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiJDaEIrQ3htRXM4blY1d0ExNzdzS21iajFpUWltUlJoczU5MWRla1pSUnRzWlRXUmZpOGxnU1YraVYyRUcyeVpaLzAwYkJ3QTltSldxVy9GRlNjRWZmUT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiL2R3Y2tBZ1ZCS1NTbE84ekM3QllKU05MbGFWaDB3akNUd2ltRlBtcndvMUxLaE5jNXp0UGlqaURiV2xLRzlwaEVBTjZJZjNxREtLNnYvcjQ5MXRpRGc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 3,
+            "treeSize": 5,
+            "rootHash": "xc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=",
+            "hashes": [
+              "j+e0NaoFMoJnhFgRW/oPlhCTv9/c+N6rxvClBJ7mFa4=",
+              "3OwPwZ8HHpyTuyLf46hWGoOis1Lv2mtN71dW/MRL+hU=",
+              "71CLpMV9Kj8i2nvTF1Y7+3uAitScpgMaLFIE/8GKoS0=",
+              "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo="
+            ],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n5\nxc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=\n\n— test-log.rekor.example CEbkFulbvMkR3Qvr5YFxSADSZWrkVB06mAqH3VaA7V93ydsMck955dSEpC17wT5lMcyaaJffZAxW3huPJGiiGurVmAI=\n"
+            }
+          }
+        }
+      },
+      {
+        "why": "logIndex out of range",
+        "key": {
+          "kid": "sk_aaa8fff703b50b2297f4f6e1",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "test",
+          "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+          "seq": 1,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "hosted",
+            "sealingKey": {
+              "kid": "sk_aaa8fff703b50b2297f4f6e1",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "test",
+              "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+              "seq": 1,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiJDaEIrQ3htRXM4blY1d0ExNzdzS21iajFpUWltUlJoczU5MWRla1pSUnRzWlRXUmZpOGxnU1YraVYyRUcyeVpaLzAwYkJ3QTltSldxVy9GRlNjRWZmUT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiL2R3Y2tBZ1ZCS1NTbE84ekM3QllKU05MbGFWaDB3akNUd2ltRlBtcndvMUxLaE5jNXp0UGlqaURiV2xLRzlwaEVBTjZJZjNxREtLNnYvcjQ5MXRpRGc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 5,
+            "treeSize": 5,
+            "rootHash": "xc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=",
+            "hashes": [
+              "j+e0NaoFMoJnhFgRW/oPlhCTv9/c+N6rxvClBJ7mFa4=",
+              "3OwPwZ8HHpyTuyLf46hWGoOis1Lv2mtN71dW/MRL+hU=",
+              "71CLpMV9Kj8i2nvTF1Y7+3uAitScpgMaLFIE/8GKoS0="
+            ],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n5\nxc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=\n\n— test-log.rekor.example CEbkFulbvMkR3Qvr5YFxSADSZWrkVB06mAqH3VaA7V93ydsMck955dSEpC17wT5lMcyaaJffZAxW3huPJGiiGurVmAI=\n"
+            }
+          }
+        }
+      },
+      {
+        "why": "tampered canonicalizedBody",
+        "key": {
+          "kid": "sk_aaa8fff703b50b2297f4f6e1",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "test",
+          "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+          "seq": 1,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "hosted",
+            "sealingKey": {
+              "kid": "sk_aaa8fff703b50b2297f4f6e1",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "test",
+              "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+              "seq": 1,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiJDaEIrQ3htRXM4blY1d0ExNzdzS21iajFpUWltUlJoczU5MWRla1pSUnRzWlRXUmZpOGxnU1YraVYyRUcyeVpaLzAwYkJ3QTltSldxVy9GRlNjRWZmUT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiL2R3Y2tBZ1ZCS1NTbE84ekM3QllKU05MbGFWaDB3akNUd2ltRlBtcndvMUxLaE5jNXp0UGlqaURiV2xLRzlwaEVBTjZJZjNxREtLNnYvcjQ5MXRpRGc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5In19fX19",
+          "inclusionProof": {
+            "logIndex": 3,
+            "treeSize": 5,
+            "rootHash": "xc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=",
+            "hashes": [
+              "j+e0NaoFMoJnhFgRW/oPlhCTv9/c+N6rxvClBJ7mFa4=",
+              "3OwPwZ8HHpyTuyLf46hWGoOis1Lv2mtN71dW/MRL+hU=",
+              "71CLpMV9Kj8i2nvTF1Y7+3uAitScpgMaLFIE/8GKoS0="
+            ],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n5\nxc9gSUaUkJNK9aeRhSYwPynxgzhjUIudB66/NDHYn6Q=\n\n— test-log.rekor.example CEbkFulbvMkR3Qvr5YFxSADSZWrkVB06mAqH3VaA7V93ydsMck955dSEpC17wT5lMcyaaJffZAxW3huPJGiiGurVmAI=\n"
+            }
+          }
+        }
+      },
+      {
+        "why": "wrong data.digest in canonicalizedBody",
+        "key": {
+          "kid": "sk_aaa8fff703b50b2297f4f6e1",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "test",
+          "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+          "seq": 1,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "hosted",
+            "sealingKey": {
+              "kid": "sk_aaa8fff703b50b2297f4f6e1",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "test",
+              "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+              "seq": 1,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiJRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRZz09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiL2R3Y2tBZ1ZCS1NTbE84ekM3QllKU05MbGFWaDB3akNUd2ltRlBtcndvMUxLaE5jNXp0UGlqaURiV2xLRzlwaEVBTjZJZjNxREtLNnYvcjQ5MXRpRGc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 3,
+            "treeSize": 5,
+            "rootHash": "s5jCYPNnN/1OOuH6HNUnVIYrHOLlJpAaykxsHfDwO90=",
+            "hashes": [
+              "j+e0NaoFMoJnhFgRW/oPlhCTv9/c+N6rxvClBJ7mFa4=",
+              "3OwPwZ8HHpyTuyLf46hWGoOis1Lv2mtN71dW/MRL+hU=",
+              "71CLpMV9Kj8i2nvTF1Y7+3uAitScpgMaLFIE/8GKoS0="
+            ],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n5\ns5jCYPNnN/1OOuH6HNUnVIYrHOLlJpAaykxsHfDwO90=\n\n— test-log.rekor.example CEbkFmWMc5UKPjnuhNXUZgvI8ehQRSyqGypu+8zrtSLYm2KSTY6A+/EIpVgnzsqhmat/a68rdqlizJflcUW/R+M/jQM=\n"
+            }
+          }
+        }
+      },
+      {
+        "why": "rogue verifier.publicKey.rawBytes",
+        "key": {
+          "kid": "sk_aaa8fff703b50b2297f4f6e1",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "test",
+          "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+          "seq": 1,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "hosted",
+            "sealingKey": {
+              "kid": "sk_aaa8fff703b50b2297f4f6e1",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "test",
+              "publicKey": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+              "seq": 1,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "CC7RGFpbu9uHybUKIsghV3j76h8AWMXA5kIJ7YKfZfcGc8pTGk-qp03j5em3D3ZbaLYBYLnxfgWgao8h3VRyAA"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiJDaEIrQ3htRXM4blY1d0ExNzdzS21iajFpUWltUlJoczU5MWRla1pSUnRzWlRXUmZpOGxnU1YraVYyRUcyeVpaLzAwYkJ3QTltSldxVy9GRlNjRWZmUT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiQnROdXBRanhFd0NiaWt0Z21tUVIrcnRrdVprcHdpaGxTcXB3aGl4emlDK1lkMXhnQytyU0luY1AxQjhlZ0oxSXpaZkRuVmdNVGVNM0FDalZ4UHpDREE9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFIT1ZxU01nditaRmlvVXZGUkdFbWRPWFdIN2t4Zm1YVUJWZUEvYnkwM0RVPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 3,
+            "treeSize": 5,
+            "rootHash": "zgzBsNJ8AC9NAf8lcR3lM+gXtpFdHpKItEUw/mg8WeI=",
+            "hashes": [
+              "j+e0NaoFMoJnhFgRW/oPlhCTv9/c+N6rxvClBJ7mFa4=",
+              "3OwPwZ8HHpyTuyLf46hWGoOis1Lv2mtN71dW/MRL+hU=",
+              "71CLpMV9Kj8i2nvTF1Y7+3uAitScpgMaLFIE/8GKoS0="
+            ],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n5\nzgzBsNJ8AC9NAf8lcR3lM+gXtpFdHpKItEUw/mg8WeI=\n\n— test-log.rekor.example CEbkFpp84SiNRRdFPaE2l0uldWXptwC0uO2sMN9oaV0twM7U65TEZCIB2jgm/WH2IZw+TzZrDnHwFIXgfxKmmII9aQk=\n"
+            }
+          }
+        }
+      },
+      {
+        "why": "mismatched record.sealingKey.kid",
+        "key": {
+          "kid": "sk_4457134794559182226754e9",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "org_0123456789abcdef",
+          "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+          "seq": 3,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "625d3936b6cc68adde9956b6be2c3bb85e26ab79eca902f19d4badd55446b068",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "own_only",
+            "sealingKey": {
+              "kid": "sk_aaa8fff703b50b2297f4f6e1",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "org_0123456789abcdef",
+              "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+              "seq": 3,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiI5Sm1EYTU1WU05T1hzMDFaMnY2WnU3OGw5SUlxazZCTURPR3E1ZGNiZ2JaMmdtdGd3SmxURDd4TGVzYUhNYWFtRHoxWEhrMjAyRlQ0N3ZiTW02dW94UT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiU3kyL3ZNZHowODN6THMraW05N0tTbytmRHBtVG5oTUN5cjFWT05EMEhjK0FZRVFEeSswTFJSMFpjNGt5bVVXRWFpNkdIRDV5bzBGenR6R3RuQURvQXc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 0,
+            "treeSize": 1,
+            "rootHash": "VCxGvfK1jHEYcOxOwuA6nCH+KupU3K69OW5KxecGeKA=",
+            "hashes": [],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n1\nVCxGvfK1jHEYcOxOwuA6nCH+KupU3K69OW5KxecGeKA=\n\n— test-log.rekor.example CEbkFjdTD1KydeGDpBKeWVZ/jwn5SdRAMkUqQXLSYzxPD5gtjnhQDOCJJXqbB6/ajFgIVkis0j85vLgdY+zuXVeSzQs=\n"
+            }
+          }
+        }
+      },
+      {
+        "why": "mismatched record.sealingKey.seq",
+        "key": {
+          "kid": "sk_4457134794559182226754e9",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "org_0123456789abcdef",
+          "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+          "seq": 3,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "625d3936b6cc68adde9956b6be2c3bb85e26ab79eca902f19d4badd55446b068",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "own_only",
+            "sealingKey": {
+              "kid": "sk_4457134794559182226754e9",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "org_0123456789abcdef",
+              "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+              "seq": 99,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiI5Sm1EYTU1WU05T1hzMDFaMnY2WnU3OGw5SUlxazZCTURPR3E1ZGNiZ2JaMmdtdGd3SmxURDd4TGVzYUhNYWFtRHoxWEhrMjAyRlQ0N3ZiTW02dW94UT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiU3kyL3ZNZHowODN6THMraW05N0tTbytmRHBtVG5oTUN5cjFWT05EMEhjK0FZRVFEeSswTFJSMFpjNGt5bVVXRWFpNkdIRDV5bzBGenR6R3RuQURvQXc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 0,
+            "treeSize": 1,
+            "rootHash": "VCxGvfK1jHEYcOxOwuA6nCH+KupU3K69OW5KxecGeKA=",
+            "hashes": [],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n1\nVCxGvfK1jHEYcOxOwuA6nCH+KupU3K69OW5KxecGeKA=\n\n— test-log.rekor.example CEbkFjdTD1KydeGDpBKeWVZ/jwn5SdRAMkUqQXLSYzxPD5gtjnhQDOCJJXqbB6/ajFgIVkis0j85vLgdY+zuXVeSzQs=\n"
+            }
+          }
+        }
+      },
+      {
+        "why": "PII extra field company in record",
+        "key": {
+          "kid": "sk_4457134794559182226754e9",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "org_0123456789abcdef",
+          "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+          "seq": 3,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "625d3936b6cc68adde9956b6be2c3bb85e26ab79eca902f19d4badd55446b068",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "own_only",
+            "sealingKey": {
+              "kid": "sk_4457134794559182226754e9",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "org_0123456789abcdef",
+              "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+              "seq": 3,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+            },
+            "company": "Acme Corp"
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiI5Sm1EYTU1WU05T1hzMDFaMnY2WnU3OGw5SUlxazZCTURPR3E1ZGNiZ2JaMmdtdGd3SmxURDd4TGVzYUhNYWFtRHoxWEhrMjAyRlQ0N3ZiTW02dW94UT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiU3kyL3ZNZHowODN6THMraW05N0tTbytmRHBtVG5oTUN5cjFWT05EMEhjK0FZRVFEeSswTFJSMFpjNGt5bVVXRWFpNkdIRDV5bzBGenR6R3RuQURvQXc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 0,
+            "treeSize": 1,
+            "rootHash": "VCxGvfK1jHEYcOxOwuA6nCH+KupU3K69OW5KxecGeKA=",
+            "hashes": [],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n1\nVCxGvfK1jHEYcOxOwuA6nCH+KupU3K69OW5KxecGeKA=\n\n— test-log.rekor.example CEbkFjdTD1KydeGDpBKeWVZ/jwn5SdRAMkUqQXLSYzxPD5gtjnhQDOCJJXqbB6/ajFgIVkis0j85vLgdY+zuXVeSzQs=\n"
+            }
+          }
+        }
+      },
+      {
+        "why": "PII domain owner acme.com in record",
+        "key": {
+          "kid": "sk_4457134794559182226754e9",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "org_0123456789abcdef",
+          "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+          "seq": 3,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "1194228da8fdbdeefd261bd7b6595cfd70a50d70c6407bcf013de96d4efb17de",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "own_only",
+            "sealingKey": {
+              "kid": "sk_4457134794559182226754e9",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "acme.com",
+              "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+              "seq": 3,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiI5Sm1EYTU1WU05T1hzMDFaMnY2WnU3OGw5SUlxazZCTURPR3E1ZGNiZ2JaMmdtdGd3SmxURDd4TGVzYUhNYWFtRHoxWEhrMjAyRlQ0N3ZiTW02dW94UT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiU3kyL3ZNZHowODN6THMraW05N0tTbytmRHBtVG5oTUN5cjFWT05EMEhjK0FZRVFEeSswTFJSMFpjNGt5bVVXRWFpNkdIRDV5bzBGenR6R3RuQURvQXc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 0,
+            "treeSize": 1,
+            "rootHash": "VCxGvfK1jHEYcOxOwuA6nCH+KupU3K69OW5KxecGeKA=",
+            "hashes": [],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n1\nVCxGvfK1jHEYcOxOwuA6nCH+KupU3K69OW5KxecGeKA=\n\n— test-log.rekor.example CEbkFjdTD1KydeGDpBKeWVZ/jwn5SdRAMkUqQXLSYzxPD5gtjnhQDOCJJXqbB6/ajFgIVkis0j85vLgdY+zuXVeSzQs=\n"
+            }
+          }
+        }
+      },
+      {
+        "why": "wrong policy hosted on org key",
+        "key": {
+          "kid": "sk_4457134794559182226754e9",
+          "suite": "x25519-hkdf-sha256-aes256gcm",
+          "owner": "org_0123456789abcdef",
+          "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+          "seq": 3,
+          "notAfter": "2027-12-19T12:00:00Z",
+          "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+        },
+        "proof": {
+          "logId": {
+            "keyId": "CEbkFqVCahAD7Vt5zK4Dhe961cqBuJQ1BNcB1gsSpE4="
+          },
+          "record": {
+            "v": 1,
+            "ownerHash": "625d3936b6cc68adde9956b6be2c3bb85e26ab79eca902f19d4badd55446b068",
+            "rootPublicKey": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+            "policy": "hosted",
+            "sealingKey": {
+              "kid": "sk_4457134794559182226754e9",
+              "suite": "x25519-hkdf-sha256-aes256gcm",
+              "owner": "org_0123456789abcdef",
+              "publicKey": "WGmv9FBUlzLLqu1eXfmzCm2jHLDldCutWtShp2jxpns",
+              "seq": 3,
+              "notAfter": "2027-12-19T12:00:00Z",
+              "signature": "cwCV5kYiODILqRlc5zq6zLsYG2U2XlyP5i_e4yfx0hQWj_iOgTDrd00gHTqetHDTZLtYZvA_PLrW_Ra7hY2zBw"
+            }
+          },
+          "canonicalizedBody": "eyJhcGlWZXJzaW9uIjoiMC4wLjIiLCJraW5kIjoiaGFzaGVkcmVrb3JkIiwic3BlYyI6eyJoYXNoZWRSZWtvcmRWMDAyIjp7ImRhdGEiOnsiYWxnb3JpdGhtIjoiU0hBMl81MTIiLCJkaWdlc3QiOiI5Sm1EYTU1WU05T1hzMDFaMnY2WnU3OGw5SUlxazZCTURPR3E1ZGNiZ2JaMmdtdGd3SmxURDd4TGVzYUhNYWFtRHoxWEhrMjAyRlQ0N3ZiTW02dW94UT09In0sInNpZ25hdHVyZSI6eyJjb250ZW50IjoiU3kyL3ZNZHowODN6THMraW05N0tTbytmRHBtVG5oTUN5cjFWT05EMEhjK0FZRVFEeSswTFJSMFpjNGt5bVVXRWFpNkdIRDV5bzBGenR6R3RuQURvQXc9PSIsInZlcmlmaWVyIjp7InB1YmxpY0tleSI6eyJyYXdCeXRlcyI6Ik1Db3dCUVlESzJWd0F5RUFKVU81TC9FSlZSRkhhdHlEYWR0dDNKTTJaYUVaZU4yaFFFN2hCbXlwVlowPSJ9LCJrZXlEZXRhaWxzIjoiUEtJWF9FRDI1NTE5X1BIIn19fX19",
+          "inclusionProof": {
+            "logIndex": 0,
+            "treeSize": 1,
+            "rootHash": "VCxGvfK1jHEYcOxOwuA6nCH+KupU3K69OW5KxecGeKA=",
+            "hashes": [],
+            "checkpoint": {
+              "envelope": "test-log.rekor.example\n1\nVCxGvfK1jHEYcOxOwuA6nCH+KupU3K69OW5KxecGeKA=\n\n— test-log.rekor.example CEbkFjdTD1KydeGDpBKeWVZ/jwn5SdRAMkUqQXLSYzxPD5gtjnhQDOCJJXqbB6/ajFgIVkis0j85vLgdY+zuXVeSzQs=\n"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "pointers": {
+    "validDns": [
+      {
+        "name": "full pointer with kid and policy",
+        "txt": "v=1; root=JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0; kid=sk_4457134794559182226754e9; min_seq=3; policy=own_only",
+        "expected": {
+          "v": 1,
+          "root": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+          "kid": "sk_4457134794559182226754e9",
+          "minSeq": 3,
+          "policy": "own_only"
+        }
+      },
+      {
+        "name": "minimal pointer without kid",
+        "txt": "v=1; root=JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0; min_seq=1",
+        "expected": {
+          "v": 1,
+          "root": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+          "minSeq": 1
+        }
+      },
+      {
+        "name": "trailing semicolon and outer whitespace",
+        "txt": "  v=1; root=JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0; min_seq=2; policy=dual;  ",
+        "expected": {
+          "v": 1,
+          "root": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+          "minSeq": 2,
+          "policy": "dual"
+        }
+      }
+    ],
+    "refusedDns": [
+      {
+        "why": "unsupported version v=2",
+        "txt": "v=2; root=JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0; min_seq=1"
+      },
+      {
+        "why": "missing root",
+        "txt": "v=1; min_seq=1"
+      },
+      {
+        "why": "missing min_seq",
+        "txt": "v=1; root=JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0"
+      },
+      {
+        "why": "min_seq zero",
+        "txt": "v=1; root=JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0; min_seq=0"
+      },
+      {
+        "why": "duplicate key",
+        "txt": "v=1; root=JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0; min_seq=1; min_seq=2"
+      },
+      {
+        "why": "unknown key",
+        "txt": "v=1; root=JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0; min_seq=1; foo=bar"
+      },
+      {
+        "why": "agental built-in root key",
+        "txt": "v=1; root=jNdFf3FKdbFQ5J-1e_NE7ZzuaNPRdci-mzlGj384Rmw; min_seq=1"
+      },
+      {
+        "why": "invalid kid",
+        "txt": "v=1; root=JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0; kid=sk_bad; min_seq=1"
+      },
+      {
+        "why": "invalid policy",
+        "txt": "v=1; root=JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0; min_seq=1; policy=hosted"
+      },
+      {
+        "why": "control character newline",
+        "txt": "v=1; root=JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0; min_seq=1\n"
+      }
+    ],
+    "validWellKnown": [
+      {
+        "name": "full well-known pointer",
+        "json": {
+          "v": 1,
+          "root": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+          "kid": "sk_4457134794559182226754e9",
+          "minSeq": 3,
+          "policy": "dual"
+        },
+        "expected": {
+          "v": 1,
+          "root": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+          "kid": "sk_4457134794559182226754e9",
+          "minSeq": 3,
+          "policy": "dual"
+        }
+      },
+      {
+        "name": "minimal well-known pointer",
+        "json": {
+          "v": 1,
+          "root": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+          "minSeq": 1
+        },
+        "expected": {
+          "v": 1,
+          "root": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+          "minSeq": 1
+        }
+      }
+    ],
+    "refusedWellKnown": [
+      {
+        "why": "unsupported version 2",
+        "json": {
+          "v": 2,
+          "root": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+          "minSeq": 1
+        }
+      },
+      {
+        "why": "unknown key",
+        "json": {
+          "v": 1,
+          "root": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+          "minSeq": 1,
+          "extra": "x"
+        }
+      },
+      {
+        "why": "snake_case min_seq instead of minSeq",
+        "json": {
+          "v": 1,
+          "root": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+          "min_seq": 1
+        }
+      },
+      {
+        "why": "minSeq zero",
+        "json": {
+          "v": 1,
+          "root": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+          "minSeq": 0
+        }
+      },
+      {
+        "why": "agental built-in root key",
+        "json": {
+          "v": 1,
+          "root": "jNdFf3FKdbFQ5J-1e_NE7ZzuaNPRdci-mzlGj384Rmw",
+          "minSeq": 1
+        }
+      }
+    ]
+  }
 }

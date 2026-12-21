@@ -112,11 +112,16 @@ def resolved(schema: dict[str, Any], schemas: dict[str, Any]) -> dict[str, Any]:
 RETIRED = {"Prices": {"volumeDiscount"}, "Plan": {"sandboxesAtOnce", "burst"}, "Billing": {"discount", "sandboxesAtOnce"}}
 
 
+SHOWN_ONCE = {"CreatedApiKey": {"secret"}, "JobTriggerWithSecret": {"secret"}, "GuildTriggerWithSecret": {"secret"}, "Webhook": {"signingSecret"}, "ServerJoin": {"token", "installCommand"}}
+
+
 def differences(model: type, schema: dict[str, Any], schemas: dict[str, Any], where: str) -> list[str]:
     schema = resolved(schema, schemas)
     found: list[str] = []
     hints = typing.get_type_hints(model)
     fields = {_camel(field.name): hints[field.name] for field in dataclasses.fields(model)}
+    # A secret the API gives once is a property of its model, kept out of the fields that repr() and asdict() show.
+    fields.update({name: str for name in SHOWN_ONCE.get(model.__name__, set())})
     properties = {name: part for name, part in schema["properties"].items() if name not in RETIRED.get(model.__name__, set())}
     if set(fields) != set(properties):
         found.append(f"{where}: the model has {sorted(set(fields) - set(properties))} more and {sorted(set(properties) - set(fields))} less than the API")

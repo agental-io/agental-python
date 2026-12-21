@@ -116,3 +116,71 @@ def test_a_value_is_sealed_as_a_variable_unless_told_otherwise_and_never_for_an_
         seal_with_ephemeral_for_tests(
             VECTORS["keys"][case["sealingKey"]], s["value"], s["hosts"], s["org"], s["name"], "shell", s["sealedAt"], case["ephemeral"]["privateKey"]
         )
+
+
+def test_v2_sealing_keys_bind_seq_and_not_after_and_enforce_group_rules() -> None:
+    import base64
+    from datetime import datetime, timezone
+
+    from agental.sealed import ROOT_PUBLIC_KEYS
+
+    seed = base64.urlsafe_b64decode(VECTORS["root"]["seed"] + "=")
+    root = Ed25519PrivateKey.from_private_bytes(seed)
+
+    def sign_key(unsigned: dict) -> dict:
+        sig = root.sign(sealing_key_message(unsigned).encode())
+        return {**unsigned, "signature": base64.urlsafe_b64encode(sig).rstrip(b"=").decode()}
+
+    now = datetime(2026, 12, 19, 0, 0, 0, tzinfo=timezone.utc)
+    future = "2027-12-19T00:00:00Z"
+    test_key = sign_key({"kid": KEY["kid"], "suite": SEALED_SUITE, "owner": "test", "publicKey": KEY["publicKey"], "seq": 1, "notAfter": future})
+    assert sealing_key_message(test_key) == f"agental sealing key v2\n{KEY['kid']}\n{SEALED_SUITE}\ntest\n{KEY['publicKey']}\n1\n{future}"
+    verify_sealing_key(test_key, ROOTS, now=now)
+    env = seal(test_key, **secret_args(SECRET, org="org_test_acct"), roots=ROOTS)
+    assert env["kid"] == KEY["kid"]
+
+    # Expired, v1 test, bool seq, mixed fields, and invalid calendar date are refused.
+    expired = sign_key({"kid": KEY["kid"], "suite": SEALED_SUITE, "owner": "test", "publicKey": KEY["publicKey"], "seq": 1, "notAfter": "2026-12-18T00:00:00Z"})
+    with pytest.raises(SealingError, match="expired"):
+        verify_sealing_key(expired, ROOTS, now=now)
+    v1_test = sign_key({"kid": KEY["kid"], "suite": SEALED_SUITE, "owner": "test", "publicKey": KEY["publicKey"]})
+    with pytest.raises(SealingError, match="must include seq and notAfter"):
+        verify_sealing_key(v1_test, ROOTS, now=now)
+    with pytest.raises(SealingError, match="integer seq >= 1"):
+        verify_sealing_key({**test_key, "seq": True}, ROOTS, now=now)  # type: ignore[arg-type]
+    with pytest.raises(SealingError, match="both seq and notAfter"):
+        verify_sealing_key({**KEY, "seq": 1}, ROOTS, now=now)
+    with pytest.raises(SealingError, match="valid calendar time"):
+        verify_sealing_key({**test_key, "notAfter": "2027-02-30T00:00:00Z"}, ROOTS, now=now)
+
+    # Organization keys may never verify against agental's built-in root key (SEC-SEAL-3),
+    # even via a non-canonical base64url encoding of the same 32-byte key.
+    with pytest.raises(SealingError, match="cannot be signed by agental's root key"):
+        verify_sealing_key(VECTORS["keys"]["orgKey"], ROOT_PUBLIC_KEYS, now=now)
+    non_canonical_root = "jNdFf3FKdbFQ5J-1e_NE7ZzuaNPRdci-mzlGj384Rmx"
+    with pytest.raises(SealingError, match="not base64url|not signed"):
+        verify_sealing_key(VECTORS["keys"]["orgKey"], [non_canonical_root], now=now)
+    with pytest.raises(SealingError, match="not base64url|not signed"):
+        verify_sealing_key(KEY, [non_canonical_root], now=now)
+
+    # None seq/notAfter on a legacy v1 agental key matches Go and TS (v1 message).
+    assert sealing_key_message({**KEY, "seq": None, "notAfter": None}) == sealing_key_message(KEY)  # type: ignore[arg-type]
+    verify_sealing_key({**KEY, "seq": None, "notAfter": None}, ROOTS, now=now)  # type: ignore[arg-type]
+
+    # Low-level seal() rejects test keys for connection-app and sign-in-code.
+    with pytest.raises(SealingError, match="holds only variable and tailscale-oauth"):
+        seal(test_key, **secret_args(SECRET, org="org_test_acct"), purpose="connection-app", roots=ROOTS)
+    with pytest.raises(SealingError, match="holds only variable and tailscale-oauth"):
+        seal(test_key, **secret_args(SECRET, org="org_test_acct"), purpose="sign-in-code", roots=ROOTS)
+
+
+def test_shared_v2_sealing_key_vectors() -> None:
+    from datetime import datetime, timezone
+
+    now = datetime.strptime(VECTORS["v2Now"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    for name, k in VECTORS["v2Keys"].items():
+        verify_sealing_key(k, ROOTS, now=now)
+        assert k.get("seq") and k.get("notAfter"), name
+    for case in VECTORS["refusedV2Keys"]:
+        with pytest.raises(SealingError):
+            verify_sealing_key(case["key"], ROOTS, now=now)

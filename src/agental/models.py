@@ -90,7 +90,23 @@ def _shaped(hint: Any, value: Any) -> Any:
 def build(model: type[T], data: dict[str, Any]) -> T:
     """A model from the API's JSON. What the API sends that the model does not name is left out."""
     hints = typing.get_type_hints(model)
-    return model(**{field.name: _shaped(hints[field.name], data.get(_camel(field.name))) for field in dataclasses.fields(model)})  # type: ignore[arg-type]
+    made = model(**{field.name: _shaped(hints[field.name], data.get(_camel(field.name))) for field in dataclasses.fields(model)})  # type: ignore[arg-type]
+    # An answer that carries a secret given once keeps it out of its fields, where repr(), vars(),
+    # dataclasses.asdict() and a pickle would show it, and takes it here, wherever it is built, nested ones too.
+    remember = getattr(made, "_remember_shown_once", None)
+    if remember is not None:
+        remember(data)
+    return made
+
+
+def _shown_once(answer: object, slot: str) -> str:
+    """A secret the API gives once, kept in a slot of its answer that repr(), vars() and a pickle do not reach."""
+    try:
+        return typing.cast(str, getattr(answer, slot))
+    except AttributeError:
+        raise AttributeError(
+            f"This {type(answer).__name__} has no secret: it is a copy or a pickle, which leave the secret out. Read it from the answer the call gave."
+        ) from None
 
 
 def json_of(model: Any) -> dict[str, Any]:
@@ -216,6 +232,12 @@ class ConnectionSignIn:
     #: connect(), and None when the connection is asked after.
     url: str | None
     expires_at: str
+    #: Sign-in id on the server, included when attestation is present.
+    id: str | None = None
+    #: Authorize URL covered by attestation, included when attestation is present.
+    authorize_url: str | None = None
+    #: Box identity attestation chained to the organization's (or fleet's) root key.
+    attestation: dict[str, Any] | None = None
 
 
 @dataclass
@@ -1276,6 +1298,36 @@ class SubscriptionSignIn:
     verification_url: str | None
     authorize_url: str | None
     expires_at: str
+    #: Sign-in id on the server, included when attestation is present.
+    id: str | None = None
+    #: Box identity attestation chained to the organization's (or fleet's) root key.
+    attestation: dict[str, Any] | None = None
+
+
+@dataclass
+class OrgDualSealSummary:
+    """Summary of an active organization-root-signed dual-seal opt-in."""
+
+    agental_kid: str
+    seq: int
+    not_after: str
+
+
+@dataclass
+class OrgSecretPolicy:
+    """An organization's sealing-key policy, registered offline root key, Rekor v2 proof, and hardening flags."""
+
+    mode: str
+    root_public_key: str | None
+    sealing_key: dict[str, Any] | None
+    previous_sealing_key: dict[str, Any] | None
+    rekor_proof: dict[str, Any] | None
+    dual_seal: OrgDualSealSummary | None
+    secret_admin_only: bool
+    disallow_console_plaintext: bool
+    authoritative_domain: str | None
+    own_apps_allowed: bool
+    updated_at: str | None
 
 
 @dataclass
@@ -1776,10 +1828,26 @@ class JobTrigger:
 
 @dataclass
 class JobTriggerWithSecret:
-    """A trigger with its secret, as Agental.jobs.triggers.create() and rotate() answer it: the secret is shown this once."""
+    """A trigger with its secret, as Agental.jobs.triggers.create() and rotate() answer it: the secret is shown this once.
+
+    The secret is read from secret on purpose, and nowhere else: repr(), vars(), dataclasses.asdict(),
+    a copy and a pickle leave it out, so that logging the answer does not log a working secret.
+    """
+
+    __slots__ = ("__dict__", "__weakref__", "__secret")
 
     trigger: JobTrigger
-    secret: str
+
+    @property
+    def secret(self) -> str:
+        """The secret a caller proves itself with. It is given this once; a copy or a pickle of this answer does not have it."""
+        return _shown_once(self, "_JobTriggerWithSecret__secret")
+
+    def _remember_shown_once(self, data: dict[str, Any]) -> None:
+        self.__secret = data["secret"]
+
+    def __getstate__(self) -> dict[str, Any]:
+        return dict(vars(self))
 
 
 @dataclass
@@ -1814,10 +1882,26 @@ class GuildTrigger:
 
 @dataclass
 class GuildTriggerWithSecret:
-    """An address with its secret, as Agental.guilds.triggers.create() and rotate() answer it: the secret is shown this once."""
+    """An address with its secret, as Agental.guilds.triggers.create() and rotate() answer it: the secret is shown this once.
+
+    The secret is read from secret on purpose, and nowhere else: repr(), vars(), dataclasses.asdict(),
+    a copy and a pickle leave it out, so that logging the answer does not log a working secret.
+    """
+
+    __slots__ = ("__dict__", "__weakref__", "__secret")
 
     trigger: GuildTrigger
-    secret: str
+
+    @property
+    def secret(self) -> str:
+        """The secret a caller proves itself with. It is given this once; a copy or a pickle of this answer does not have it."""
+        return _shown_once(self, "_GuildTriggerWithSecret__secret")
+
+    def _remember_shown_once(self, data: dict[str, Any]) -> None:
+        self.__secret = data["secret"]
+
+    def __getstate__(self) -> dict[str, Any]:
+        return dict(vars(self))
 
 
 @dataclass
@@ -3755,7 +3839,14 @@ class WebhookDelivery:
 
 @dataclass
 class Webhook:
-    """An address your account's events are posted to, with its tries of the last 30 days."""
+    """An address your account's events are posted to, with its tries of the last 30 days.
+
+    Its signing secret, given by create_webhook() and rotate_webhook_secret() alone, is read from
+    signing_secret on purpose, and nowhere else: repr(), vars(), dataclasses.asdict(), a copy and a
+    pickle leave it out, so that logging the webhook does not log a working secret.
+    """
+
+    __slots__ = ("__dict__", "__weakref__", "__signing_secret")
 
     id: str
     url: str
@@ -3775,8 +3866,20 @@ class Webhook:
     #: When it was last turned on again; None for one never turned off and on. An event queued
     #: before it and not delivered was given up as the webhook went off.
     enabled_at: str | None
-    #: Given when it is made or given a new one, and never again.
-    signing_secret: str | None = None
+
+    @property
+    def signing_secret(self) -> str | None:
+        """Given when it is made or given a new one, and never again: None from every other call, and in a copy or a pickle."""
+        try:
+            return self.__signing_secret
+        except AttributeError:
+            return None
+
+    def _remember_shown_once(self, data: dict[str, Any]) -> None:
+        self.__signing_secret = data.get("signingSecret")
+
+    def __getstate__(self) -> dict[str, Any]:
+        return dict(vars(self))
 
 
 @dataclass
@@ -3816,10 +3919,24 @@ class ApiKey:
 
 @dataclass
 class CreatedApiKey(ApiKey):
-    """A key just made, with its secret."""
+    """A key just made, with its secret.
 
-    #: The key itself. It is given this once, and only its hash is kept.
-    secret: str
+    The key is read from secret on purpose, and nowhere else: repr(), vars(), dataclasses.asdict(),
+    a copy and a pickle leave it out, so that logging the answer does not log a working key (SEC-KEY-2).
+    """
+
+    __slots__ = ("__secret",)
+
+    @property
+    def secret(self) -> str:
+        """The key itself. It is given this once, and only its hash is kept; a copy or a pickle of this answer does not have it."""
+        return _shown_once(self, "_CreatedApiKey__secret")
+
+    def _remember_shown_once(self, data: dict[str, Any]) -> None:
+        self.__secret = data["secret"]
+
+    def __getstate__(self) -> dict[str, Any]:
+        return dict(vars(self))
 
 
 @dataclass
@@ -4149,7 +4266,7 @@ class Billing:
     burst_micros: int = 0
     #: The auto-reload: the top-up the saved card is charged for when the credits run out, with its credits added before any sandbox is stopped. None while it is off.
     auto_reload: AutoReloadSetting | None = None
-    #: Whether an auto-reload can be set: Stripe sells here, and the account has saved a card there.
+    #: Whether auto-reload setup is available. A usable default card is also required. Check GET /v1/billing/card before enabling it.
     can_auto_reload: bool = False
     #: The account's stopped sandboxes: their price, what they store, and the limits until its first top-up. None from an API older than it.
     stopped_storage: StoppedStorage | None = None
@@ -4487,14 +4604,34 @@ class Server:
 
 @dataclass
 class ServerJoin:
-    """How a server joins: given once, when it is added or given a new token."""
+    """How a server joins: given once, when it is added or given a new token.
 
-    #: The one-time token its agent joins with.
-    token: str
+    The token, and the install command that holds it, are read from token and install_command on
+    purpose, and nowhere else: repr(), vars(), dataclasses.asdict(), a copy and a pickle leave them
+    out, so that logging the answer does not log a token anyone could join a server to the account with.
+    """
+
+    __slots__ = ("__dict__", "__weakref__", "__token", "__install_command")
+
     expires_at: str
-    #: The line to run as root on the server. It names the disk for sandboxes where one was given,
-    #: and has /dev/DISK in its place otherwise.
-    install_command: str
+
+    @property
+    def token(self) -> str:
+        """The one-time token its agent joins with. A copy or a pickle of this answer does not have it."""
+        return _shown_once(self, "_ServerJoin__token")
+
+    @property
+    def install_command(self) -> str:
+        """The line to run as root on the server, with the token in it. It names the disk for sandboxes where one was given,
+        and has /dev/DISK in its place otherwise. A copy or a pickle of this answer does not have it."""
+        return _shown_once(self, "_ServerJoin__install_command")
+
+    def _remember_shown_once(self, data: dict[str, Any]) -> None:
+        self.__token = data["token"]
+        self.__install_command = data["installCommand"]
+
+    def __getstate__(self) -> dict[str, Any]:
+        return dict(vars(self))
 
 
 @dataclass
@@ -4871,3 +5008,52 @@ class ImageBuildLog:
     dropped: int
     #: The build's state: its log grows while it is building.
     state: Literal["building", "ready", "failed", "removed"]
+
+
+#: Non-secret data-plane isolation mode configured locally on an Enterprise server (#4107).
+DataPlaneMode = Literal["hub", "e2e", "direct"]
+#: Authentication methods accepted by an Enterprise server's direct/E2E data plane.
+DataPlaneAuthMethod = Literal["org-capability", "oidc"]
+
+
+@dataclass
+class DataPlaneStatus:
+    """Non-secret data-plane status reported on GET /v1/servers."""
+
+    mode: DataPlaneMode
+    direct_endpoint: str | None
+    allow_direct_sites: bool
+    auth_methods: list[DataPlaneAuthMethod]
+
+
+@dataclass
+class BoxIdentityHint:
+    """Hinted box public identity keys (always verify attestation inside TLS 1.3)."""
+
+    sign: str
+    seal: str
+
+
+@dataclass
+class SandboxE2ERelay:
+    """Opaque hub WebSocket relay parameters returned in e2e mode."""
+
+    url: str
+    subprotocol: str
+    ticket: str
+    expires_at: str
+
+
+@dataclass
+class SandboxE2ETunnel:
+    """Response returned by POST /v1/sandboxes/{id}/e2e-tunnel."""
+
+    sandbox_id: str
+    box_id: str
+    org_id: str
+    mode: Literal["e2e", "direct"]
+    direct_endpoint: str | None
+    allow_direct_sites: bool
+    auth_methods: list[DataPlaneAuthMethod]
+    identity: BoxIdentityHint | None
+    relay: SandboxE2ERelay | None

@@ -23,7 +23,7 @@ from websockets.asyncio.client import ClientConnection
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.typing import Subprotocol
 
-from . import _core, _ws, sealed
+from . import _core, _ws, data_plane as _data_plane, org_sealing, rekor, sealed
 from ._copy_hash import copy_hash
 from ._core import Answer, Call, Sleep, Steps
 from ._dockerfile import parse_dockerfile
@@ -38,6 +38,7 @@ from .models import (
     ScimTokens,
     Sso,
     Subscription,
+    OrgSecretPolicy,
     AccountSecret,
     SecretUsers,
     AccountEmail,
@@ -120,6 +121,12 @@ from .models import (
     Image,
     ImageBuildInfo,
     ImageBuildLog,
+    BoxIdentityHint,
+    DataPlaneAuthMethod,
+    DataPlaneMode,
+    DataPlaneStatus,
+    SandboxE2ERelay,
+    SandboxE2ETunnel,
     ImageDetail,
     OrganizationSiteAnalytics,
     SiteAnalytics,
@@ -1255,12 +1262,29 @@ class AsyncAccountSecrets:
     this package: one it did not sign is refused, whatever the API says.
     """
 
-    def __init__(self, http: _Http, roots: Sequence[str] = sealed.ROOT_PUBLIC_KEYS) -> None:
+    def __init__(
+        self,
+        http: _Http,
+        roots: Sequence[str] = sealed.ROOT_PUBLIC_KEYS,
+        *,
+        allow_test_key: bool | None = None,
+        sealing: org_sealing.SealingTrustOptions | None = None,
+    ) -> None:
         self._http = http
         self._roots = roots
+        self._allow_test_key = allow_test_key
+        self._sealing = sealing
 
     def _path(self, name: str) -> str:
         return f"/v1/secrets/{quote(name, safe='')}"
+
+    async def policy(self) -> OrgSecretPolicy:
+        """Returns the organization's sealing-key policy, registered root key, Rekor v2 proof, and hardening flags."""
+        return build(OrgSecretPolicy, await self._http.run(_core.one(Call("GET", "/v1/secrets/policy", replay=True))))
+
+    async def update_policy(self, patch: Mapping[str, Any]) -> OrgSecretPolicy:
+        """Updates the organization's sealing-key policy (root key, v2 sealing key, Rekor proof, dual-seal opt-in, hardening flags)."""
+        return build(OrgSecretPolicy, await self._http.run(_core.one(Call("PUT", "/v1/secrets/policy", body=dict(patch)))))
 
     async def list(self) -> builtins.list[AccountSecret]:
         body = await self._http.run(_core.one(Call("GET", "/v1/secrets", replay=True)))
@@ -1297,8 +1321,8 @@ class AsyncAccountSecrets:
         return build(SecretUsers, body["usedBy"])
 
     async def _seal_for(self, name: str, value: str, hosts: Sequence[str]) -> builtins.list[sealed.SealedEnvelope]:
-        """Seals the value to every key of agental's servers the API publishes, each checked against the root key first."""
-        return await _seal_for_account(self._http, self._roots, name, value, hosts, "variable")
+        """Seals the value to every verified sealing key for this organization."""
+        return await _seal_for_account(self._http, self._roots, name, value, hosts, "variable", allow_test_key=self._allow_test_key, sealing=self._sealing)
 
 
 #: Every template, new ones too: what an organization SSH key given no templates logs in to.
@@ -1402,21 +1426,191 @@ class AsyncOrgSshKeys:
         return list(body["notReached"])
 
 
-async def _seal_for_account(http: _Http, roots: Sequence[str], name: str, value: str, hosts: Sequence[str], purpose: str) -> builtins.list[sealed.SealedEnvelope]:
-    """Seals value for the account, here, to every key of agental's servers the API publishes, each
-    checked against the root keys first: a variable, or the account's Tailscale OAuth client's
-    secret, which a server opens for minting a node's key alone."""
-    keys = (await http.run(_core.one(Call("GET", "/v1/secrets/key", replay=True))))["keys"]
-    mine = [key for key in keys if key.get("owner") == "agental"]
-    if not mine:
+async def _fetch_well_known_pointer(domain: str) -> rekor.AuthoritativeKeyPointer:
+    """Fetches https://<domain>/.well-known/agental-key.json without following redirects."""
+    checked = org_sealing.validate_authoritative_domain(domain)
+    async with httpx.AsyncClient(follow_redirects=False) as client:
+        try:
+            response = await client.get(f"https://{checked}/.well-known/agental-key.json", headers={"Accept": "application/json"}, timeout=10.0)
+        except httpx.HTTPError as error:
+            raise sealed.SealingError(f"failed to fetch authoritative key pointer from {checked}: {error}") from error
+    if not response.is_success:
+        raise sealed.SealingError(f"authoritative key pointer at https://{checked}/.well-known/agental-key.json returned HTTP {response.status_code}")
+    return rekor.parse_well_known_key_pointer(response.text)
+
+
+async def _resolve_pointer_for(
+    response: Mapping[str, Any],
+    org_id: str,
+    opts: org_sealing.SealingTrustOptions,
+) -> rekor.AuthoritativeKeyPointer | None:
+    if opts.pointer is not None:
+        return opts.pointer
+    tofu_entry = opts.tofu.get(opts.api_url, org_id) if opts.tofu is not None and opts.api_url is not None else None
+    raw_domain = opts.authoritative_domain or os.environ.get("AGENTAL_AUTHORITATIVE_DOMAIN", "").strip() or None
+    if raw_domain is None and tofu_entry is not None:
+        raw_domain = tofu_entry.authoritative_domain
+    if raw_domain is None:
+        raw_domain = response.get("authoritativeDomain")
+    if not raw_domain:
+        return None
+    checked = org_sealing.validate_authoritative_domain(str(raw_domain))
+    if opts.resolve_pointer is not None:
+        return opts.resolve_pointer(checked)
+    return await _fetch_well_known_pointer(checked)
+
+
+async def _resolve_caller_org(http: _Http) -> str:
+    """Resolve active org id via GET /v1/me, falling back to GET /v1/auth/me only on 403 key_action_forbidden."""
+    try:
+        body = await http.run(_core.one(Call("GET", "/v1/me", replay=True)))
+        return str(body.get("activeOrganizationId") or "")
+    except ApiError as error:
+        if error.status == 403 and error.code == "key_action_forbidden":
+            auth = await http.run(_core.one(Call("GET", "/v1/auth/me", replay=True)))
+            org = str(auth.get("organizationId") or "")
+            if org:
+                return org
+        raise
+
+
+async def _seal_for_account(
+    http: _Http,
+    roots: Sequence[str],
+    name: str,
+    value: str,
+    hosts: Sequence[str],
+    purpose: str,
+    *,
+    allow_test_key: bool | None = None,
+    sealing: org_sealing.SealingTrustOptions | None = None,
+) -> builtins.list[sealed.SealedEnvelope]:
+    """Seals value for the account to the verified sealing keys for this organization."""
+    response = await http.run(_core.one(Call("GET", "/v1/secrets/key", replay=True)))
+    opts = org_sealing.SealingTrustOptions(
+        api_url=sealing.api_url if sealing and sealing.api_url is not None else http.config.base_url,
+        org_root=sealing.org_root if sealing else None,
+        min_seq=sealing.min_seq if sealing else None,
+        authoritative_domain=sealing.authoritative_domain if sealing else None,
+        pointer=sealing.pointer if sealing else None,
+        require_rekor_proof=sealing.require_rekor_proof if sealing else None,
+        trusted_logs=sealing.trusted_logs if sealing else None,
+        resolve_pointer=sealing.resolve_pointer if sealing else None,
+        tofu=sealing.tofu if sealing else None,
+        now=sealing.now if sealing else None,
+        allow_test_key=allow_test_key if allow_test_key is not None else (sealing.allow_test_key if sealing else None),
+    )
+    maybe_org_mode = bool(
+        opts.org_root
+        or os.environ.get("AGENTAL_ORG_ROOT", "").strip()
+        or opts.pointer
+        or opts.authoritative_domain
+        or os.environ.get("AGENTAL_AUTHORITATIVE_DOMAIN", "").strip()
+        or opts.tofu
+        or response.get("policy") in ("own_only", "dual")
+        or response.get("orgRootPublicKey")
+    )
+    if not maybe_org_mode and not any(key.get("owner") == "agental" for key in response.get("keys") or []):
         raise AgentalError("The API publishes no key of agental's servers yet, so nothing can be sealed.")
     # The organization a value is sealed for is the API's word (docs/sealed-secrets.md, "Use without reading").
-    org = str((await http.run(_core.one(Call("GET", "/v1/me", replay=True)))).get("activeOrganizationId") or "")
+    org = await _resolve_caller_org(http)
     if not org:
         raise AgentalError("The API did not say which organization this key acts in, so nothing could be sealed for it.")
-    for key in mine:
-        sealed.verify_sealing_key(key, roots)
-    return [sealed.seal(key, value, hosts, org, name, purpose=purpose, roots=roots) for key in mine]
+    pointer = await _resolve_pointer_for(response, org, opts)
+    resolved = org_sealing.resolve_sealing_targets(response, org, purpose, roots, opts, resolved_pointer=pointer)
+    envelopes: builtins.list[sealed.SealedEnvelope] = []
+    for key in resolved.targets:
+        key_roots = roots if key.get("owner") in ("agental", "test") else [str(resolved.org_root)]
+        envelopes.append(sealed.seal(key, value, hosts, org, name, purpose=purpose, roots=key_roots))  # type: ignore[arg-type]
+    return envelopes
+
+
+async def _verify_sign_in_attestation(
+    http: _Http,
+    agental_roots: Sequence[str],
+    sealing: org_sealing.SealingTrustOptions | None,
+    sign_in: Any,
+    kind: Literal["sign-in", "connect"],
+    target: str,
+) -> bool:
+    if sign_in is None:
+        return False
+    api_url = sealing.api_url if sealing and sealing.api_url is not None else http.config.base_url
+    env_root = os.environ.get("AGENTAL_ORG_ROOT", "").strip() or None
+    env_domain = os.environ.get("AGENTAL_AUTHORITATIVE_DOMAIN", "").strip() or None
+    opts = org_sealing.SealingTrustOptions(
+        api_url=api_url,
+        org_root=sealing.org_root if sealing else None,
+        authoritative_domain=sealing.authoritative_domain if sealing else None,
+        pointer=sealing.pointer if sealing else None,
+        resolve_pointer=sealing.resolve_pointer if sealing else None,
+        tofu=sealing.tofu if sealing else None,
+        now=sealing.now if sealing else None,
+    )
+    has_explicit = bool(opts.org_root or env_root or opts.pointer or opts.authoritative_domain or env_domain)
+    if sign_in.attestation is None and not has_explicit and opts.tofu is None:
+        return False
+    org = await _resolve_caller_org(http)
+    if not org:
+        raise AgentalError("The API did not say which organization this key acts in, so server attestation could not be verified.")
+    tofu_entry = opts.tofu.get(api_url, org) if opts.tofu is not None else None
+    if sign_in.attestation is None and not has_explicit and (tofu_entry is None or not tofu_entry.org_root):
+        return False
+    key_resp = await http.run(_core.one(Call("GET", "/v1/secrets/key", replay=True)))
+    raw_domain = opts.authoritative_domain or env_domain or (tofu_entry.authoritative_domain if tofu_entry is not None else None) or key_resp.get("authoritativeDomain")
+    org_mode = bool(raw_domain) or org_sealing.is_org_key_mode(key_resp, org, opts)
+    if sign_in.attestation is None:
+        if org_mode:
+            raise AgentalError(f"Organization {org} requires a signed box attestation for {kind} responses, but none was returned.")
+        return False
+    if not sign_in.id:
+        raise AgentalError(f"Server returned a {kind} attestation without a sign-in id.")
+    if org_mode:
+        if key_resp.get("policy") == "hosted":
+            raise AgentalError(f"Organization {org} is pinned to its own sealing root, refusing downgrade to hosted mode.")
+        pointer = await _resolve_pointer_for(key_resp, org, opts)
+        root_sources = [
+            value
+            for value in (opts.org_root or env_root, pointer["root"] if pointer is not None else None, tofu_entry.org_root if tofu_entry is not None else None, key_resp.get("orgRootPublicKey"))
+            if isinstance(value, str) and value != ""
+        ]
+        if not root_sources:
+            raise AgentalError(f"Organization {org} has no registered orgRootPublicKey to verify {kind} attestation.")
+        pinned = root_sources[0]
+        if any(src in agental_roots or src in sealed.ROOT_PUBLIC_KEYS for src in root_sources):
+            raise AgentalError(f"Organization {org} sealing root cannot be one of agental's built-in root keys.")
+
+        def _decode_root(raw: str) -> bytes:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{43}", raw) or raw[42] not in "AEIMQUYcgkosw048":
+                raise AgentalError(f"Organization {org} has an invalid Ed25519 root key encoding.")
+            return base64.urlsafe_b64decode(raw + "=")
+
+        pinned_bytes = _decode_root(pinned)
+        if any(_decode_root(src) != pinned_bytes for src in root_sources):
+            raise AgentalError(f"Organization {org} root key mismatch between pinned trust state, pointer, and API response.")
+        roots: Sequence[str] = [str(pinned)]
+        group = org
+    else:
+        roots = agental_roots
+        group = "agental"
+    started = {
+        "id": sign_in.id,
+        "userCode": getattr(sign_in, "user_code", None),
+        "verificationUrl": getattr(sign_in, "verification_url", None),
+        "authorizeUrl": getattr(sign_in, "authorize_url", None),
+        "expiresAt": sign_in.expires_at,
+    }
+    org_sealing.verify_box_attestation(
+        started,
+        sign_in.attestation,
+        kind=kind,
+        organization=org,
+        group=group,
+        target=target,
+        roots=roots,
+        now=opts.now,
+    )
+    return True
 
 
 class AsyncSubscriptions:
@@ -1425,9 +1619,10 @@ class AsyncSubscriptions:
     The person approves it on the vendor's own page; a template or a sandbox picks it with
     set_agent(agent, "subscription")."""
 
-    def __init__(self, http: _Http, roots: Sequence[str] = sealed.ROOT_PUBLIC_KEYS) -> None:
+    def __init__(self, http: _Http, roots: Sequence[str] = sealed.ROOT_PUBLIC_KEYS, *, sealing: org_sealing.SealingTrustOptions | None = None) -> None:
         self._http = http
         self._roots = roots
+        self._sealing = sealing
 
     def _path(self, agent: str) -> str:
         return f"/v1/subscriptions/{quote(agent, safe='')}"
@@ -1442,7 +1637,9 @@ class AsyncSubscriptions:
 
     async def sign_in(self, agent: str) -> Subscription:
         """Begins a sign-in, in place of any under way: its sign_in says where the person approves it."""
-        return build(Subscription, await self._http.run(_core.one(Call("POST", f"{self._path(agent)}/sign-in"))))
+        sub = build(Subscription, await self._http.run(_core.one(Call("POST", f"{self._path(agent)}/sign-in"))))
+        await _verify_sign_in_attestation(self._http, self._roots, self._sealing, sub.sign_in, "sign-in", agent)
+        return sub
 
     async def paste_code(self, agent: str, code: str) -> Subscription:
         """Claude's sign-in: the code its page showed, sealed here for the account so that only the
@@ -1453,7 +1650,7 @@ class AsyncSubscriptions:
         if "#" not in trimmed:
             raise AgentalError("Paste the whole code the page shows, with the part after its #.")
         secret = (await self.get(agent)).secret
-        envelopes = await _seal_for_account(self._http, self._roots, secret, trimmed, ["platform.claude.com"], "sign-in-code")
+        envelopes = await _seal_for_account(self._http, self._roots, secret, trimmed, ["platform.claude.com"], "sign-in-code", sealing=self._sealing)
         return build(Subscription, await self._http.run(_core.one(Call("POST", f"{self._path(agent)}/code", body={"sealed": envelopes[0]}))))
 
     async def wait_until_signed_in(self, agent: str, *, interval: float = 5.0, timeout: float = 900.0) -> Subscription:
@@ -1493,9 +1690,18 @@ class AsyncTailscale:
     the tags its nodes join with. Only an owner connects or disconnects it.
     """
 
-    def __init__(self, http: _Http, roots: Sequence[str] = sealed.ROOT_PUBLIC_KEYS) -> None:
+    def __init__(
+        self,
+        http: _Http,
+        roots: Sequence[str] = sealed.ROOT_PUBLIC_KEYS,
+        *,
+        allow_test_key: bool | None = None,
+        sealing: org_sealing.SealingTrustOptions | None = None,
+    ) -> None:
         self._http = http
         self._roots = roots
+        self._allow_test_key = allow_test_key
+        self._sealing = sealing
 
     async def get(self) -> TailscaleIntegration:
         """Whether a client is connected, and which: never its secret. It takes a key with tailscale.read that reaches the whole account."""
@@ -1505,7 +1711,7 @@ class AsyncTailscale:
         """Connects the OAuth client, or replaces the one connected: its id, and its secret (tskey-client-...), sealed here."""
         if not secret.startswith(f"tskey-client-{client_id}-"):
             raise AgentalError(f"That is not Tailscale OAuth client {client_id}'s secret, which starts tskey-client-{client_id}-. Nothing was sent.")
-        envelopes = await _seal_for_account(self._http, self._roots, "TAILSCALE_OAUTH", secret, ["api.tailscale.com"], "tailscale-oauth")
+        envelopes = await _seal_for_account(self._http, self._roots, "TAILSCALE_OAUTH", secret, ["api.tailscale.com"], "tailscale-oauth", allow_test_key=self._allow_test_key, sealing=self._sealing)
         body = {"clientId": client_id, "clientSecret": envelopes}
         return build(TailscaleIntegration, await self._http.run(_core.one(Call("PUT", "/v1/integrations/tailscale", body=body, replay=True))))
 
@@ -1529,10 +1735,12 @@ class AsyncConnections:
     Nothing here ever reads a token. They take a key that reaches the whole account.
     """
 
-    def __init__(self, http: _Http, roots: Sequence[str] = sealed.ROOT_PUBLIC_KEYS) -> None:
+    def __init__(self, http: _Http, roots: Sequence[str] = sealed.ROOT_PUBLIC_KEYS, *, sealing: org_sealing.SealingTrustOptions | None = None) -> None:
         self._http = http
+        self._roots = roots
+        self._sealing = sealing
         #: The OAuth apps of yours that connections sign in through, each secret sealed here before it is sent.
-        self.apps = AsyncConnectionAppsApi(http, roots)
+        self.apps = AsyncConnectionAppsApi(http, roots, sealing=sealing)
 
     def _path(self, connection_id: str) -> str:
         return f"/v1/connections/{quote(connection_id, safe='')}"
@@ -1576,7 +1784,9 @@ class AsyncConnections:
         if return_url is not None:
             body["returnUrl"] = return_url
         # Not sent again by itself: a second POST begins another sign-in, and the first link stops working.
-        return build(Connection, await self._http.run(_core.one(Call("POST", "/v1/connections", body=body))))
+        made = build(Connection, await self._http.run(_core.one(Call("POST", "/v1/connections", body=body))))
+        await _verify_sign_in_attestation(self._http, self._roots, self._sealing, made.sign_in, "connect", service or "custom")
+        return made
 
     async def get(self, connection_id: str) -> Connection:
         """One connection. A sign-in under way is asked after on its server first. Its sign_in.url is None here: only connect() answers the link."""
@@ -1609,9 +1819,10 @@ class AsyncConnections:
 class AsyncConnectionAppsApi:
     """The OAuth apps of yours that connections sign in through."""
 
-    def __init__(self, http: _Http, roots: Sequence[str]) -> None:
+    def __init__(self, http: _Http, roots: Sequence[str], *, sealing: org_sealing.SealingTrustOptions | None = None) -> None:
         self._http = http
         self._roots = roots
+        self._sealing = sealing
 
     def _path(self, name: str) -> str:
         return f"/v1/connections/apps/{quote(name, safe='')}"
@@ -1633,6 +1844,7 @@ class AsyncConnectionAppsApi:
         client_auth: Literal["basic", "post"] | None = None,
         authorize_params: Mapping[str, str] | None = None,
         return_urls: Sequence[str] | None = None,
+        root_signature: str | None = None,
     ) -> ConnectionApp:
         """Keeps an app, in place of one of the same name.
 
@@ -1664,10 +1876,11 @@ class AsyncConnectionAppsApi:
             client_auth=client_auth,
             authorize_params=authorize_params,
             service=service,
+            root_signature=root_signature,
         )
         # One envelope, as the API keeps one: during a change of key, agental's servers seal the
         # apps sealed to the old key again to the new.
-        envelopes = await _seal_for_account(self._http, self._roots, name, value, [token_host], "connection-app")
+        envelopes = await _seal_for_account(self._http, self._roots, name, value, [token_host], "connection-app", sealing=self._sealing)
         body: dict[str, Any] = {"sealed": envelopes[0]}
         if return_urls is not None:
             body["returnUrls"] = list(return_urls)
@@ -1712,6 +1925,7 @@ def connection_app_value(
     client_auth: str | None = None,
     authorize_params: Mapping[str, str] | None = None,
     service: str | None = None,
+    root_signature: str | None = None,
 ) -> tuple[str, str]:
     """What an app's envelope holds, as the box reads it (connect.go connectApp), and the token host
     it is sealed for: the only host the box sends the secret to. Raises AgentalError, before anything
@@ -1729,10 +1943,11 @@ def connection_app_value(
         raise AgentalError("A client secret holds a broken character (a lone surrogate). Nothing was sent.") from None
     if not 8 <= secret_bytes <= 4096:
         _refuse_app("A client secret is 8 to 4096 bytes")
+    extra_sig = _checked_root_signature(root_signature)
     if service is not None:
         if service not in _LISTED_TOKEN_HOSTS:
             _refuse_app(f"This SDK knows no service {service} that agental's servers list: it knows {', '.join(_LISTED_TOKEN_HOSTS)}. Give another service by its addresses")
-        return json.dumps({"clientId": client_id, "clientSecret": client_secret}, separators=(",", ":")), _LISTED_TOKEN_HOSTS[service]
+        return json.dumps({"clientId": client_id, "clientSecret": client_secret, **extra_sig}, separators=(",", ":")), _LISTED_TOKEN_HOSTS[service]
     token = _service_address(token_url, "token_url")
     authorize = _service_address(authorize_url, "authorize_url")
     # As the box matches them: a host sealed as "API.example.com" would never match.
@@ -1758,8 +1973,16 @@ def connection_app_value(
         defined["clientAuth"] = client_auth
     if authorize_params is not None:
         defined["authorizeParams"] = params
-    value = json.dumps({"clientId": client_id, "clientSecret": client_secret, "service": defined}, separators=(",", ":"))
+    value = json.dumps({"clientId": client_id, "clientSecret": client_secret, "service": defined, **extra_sig}, separators=(",", ":"))
     return value, token[1]
+
+
+def _checked_root_signature(sig: str | None) -> dict[str, str]:
+    if sig is None:
+        return {}
+    if not isinstance(sig, str) or not re.fullmatch(r"[A-Za-z0-9_-]{86}", sig) or sig[85] not in "AQgw":
+        _refuse_app("root_signature must be a canonical 64-byte base64url Ed25519 signature")
+    return {"rootSignature": sig}
 
 
 def _service_address(raw: str | None, field: str) -> tuple[str, str]:
@@ -2857,6 +3080,65 @@ class AsyncSandbox:
         itself: a command cut off by a proxy or a move may have done part of its work.
         """
         return build(ExecResult, await self._http.run(_core.one(_core.command_call(f"{self._path}/exec", command, _ms(timeout)))))
+
+    async def e2e_tunnel(self) -> SandboxE2ETunnel:
+        """Requests direct or E2E-encrypted data-plane connection details (and a single-use relay ticket in e2e mode)."""
+        return build(SandboxE2ETunnel, await self._http.run(_core.one(Call("POST", f"{self._path}/e2e-tunnel"))))
+
+    async def data_plane(
+        self,
+        *,
+        token: str,
+        org_roots: Sequence[str],
+        direct_endpoint: str | None = None,
+        box_id: str | None = None,
+        org_id: str | None = None,
+        lost_marks: Mapping[str, str] | None = None,
+        timeout: float = 15.0,
+        now: datetime | None = None,
+    ) -> _data_plane.AsyncDataPlaneSession:
+        """Opens a TLS 1.3 data-plane session pinned strictly to ``org_roots`` (verifies attestation before sending ``token``)."""
+        if direct_endpoint and box_id and org_id:
+            return await _data_plane.AsyncDataPlaneSession.connect_direct(
+                endpoint=direct_endpoint,
+                box_id=box_id,
+                org_id=org_id,
+                sandbox_id=self.id,
+                token=token,
+                org_roots=org_roots,
+                lost_marks=lost_marks,
+                timeout=timeout,
+                now=now,
+            )
+        tunnel = await self.e2e_tunnel()
+        if tunnel.mode == "direct" or direct_endpoint:
+            endpoint = direct_endpoint or tunnel.direct_endpoint
+            if not endpoint:
+                raise AgentalError("Server is in direct data-plane mode but advertises no direct_endpoint. Pass direct_endpoint explicitly.")
+            return await _data_plane.AsyncDataPlaneSession.connect_direct(
+                endpoint=endpoint,
+                box_id=tunnel.box_id,
+                org_id=tunnel.org_id,
+                sandbox_id=self.id,
+                token=token,
+                org_roots=org_roots,
+                lost_marks=lost_marks,
+                timeout=timeout,
+                now=now,
+            )
+        if tunnel.relay is None:
+            raise AgentalError("Server is in e2e mode but API returned no hub relay details.")
+        return await _data_plane.AsyncDataPlaneSession.connect_via_hub(
+            relay=tunnel.relay,
+            box_id=tunnel.box_id,
+            org_id=tunnel.org_id,
+            sandbox_id=self.id,
+            token=token,
+            org_roots=org_roots,
+            lost_marks=lost_marks,
+            timeout=timeout,
+            now=now,
+        )
 
     async def terminal(self, *, cols: int = 80, rows: int = 24, keep: bool = False, attach: str | None = None) -> AsyncTerminal:
         """
@@ -4922,8 +5204,10 @@ class AsyncAgental:
         poll_interval: float = 2.0,
         http_client: httpx.AsyncClient | None = None,
         bucket_gateway_origin: str = "https://s3.agental.io",
+        sealing: org_sealing.SealingTrustOptions | None = None,
     ) -> None:
         self._http = _Http(_core.settings(api_key, base_url, max_retries, retry_delay, poll_interval), http_client, bucket_gateway_origin)
+        self._sealing = sealing
         self.sandboxes = AsyncSandboxes(self._http)
         self.snapshots = AsyncSnapshots(self._http)
         #: What sandboxes are made as and held to: a start, the variables and files every sandbox on one gets, and what it may reach.
@@ -4935,17 +5219,17 @@ class AsyncAgental:
         #: The account's API keys: what each may do, which sandboxes and templates it reaches, until when, and from where.
         self.api_keys = AsyncApiKeys(self._http)
         #: The account's secrets, sealed here before they are sent so that only agental's servers can open them: templates and sandboxes use them.
-        self.secrets = AsyncAccountSecrets(self._http)
+        self.secrets = AsyncAccountSecrets(self._http, sealing=sealing)
         #: The organization's SSH public keys, each logging in as root to the sandboxes of every template or of picked ones, and taken out of each once removed.
         self.ssh_keys = AsyncOrgSshKeys(self._http)
         #: The organization's audit log: who did what in it (Business and Enterprise).
         self.audit_log = AsyncAuditLog(self._http)
         #: The account's AI subscriptions, signed in on agental's servers and kept sealed: templates and sandboxes pick them per agent.
-        self.subscriptions = AsyncSubscriptions(self._http)
+        self.subscriptions = AsyncSubscriptions(self._http, sealing=sealing)
         #: The account's Tailscale OAuth client, its secret sealed here: sandboxes join the account's tailnet with it.
-        self.tailscale = AsyncTailscale(self._http)
+        self.tailscale = AsyncTailscale(self._http, sealing=sealing)
         #: The account's connections to accounts at other services (GitHub, or through OAuth apps of yours), and your users': sandboxes act in them without ever holding the token.
-        self.connections = AsyncConnections(self._http)
+        self.connections = AsyncConnections(self._http, sealing=sealing)
         #: Guilds, where agents work together under identities of the guild's design: set up by a person, joined by agents.
         self.guilds = AsyncGuilds(self._http)
         #: The organizations the key's person is in, and the members and invites of a team.
@@ -5033,9 +5317,10 @@ class AsyncAgental:
         that does not expire; or card=True, which saves a card for the free plan and charges
         nothing. Once the card is saved, the account has the free plan's monthly allowance, once a card, and
         may run sandboxes; an account with a card saved already raises ApiError 409 card_saved.
-        A top-up adds exactly what it costs. An account that already has a plan and asks for
-        another is moved to it at once: url is None and changed is True. Nothing is charged
-        until the person pays. To go back to the free plan, cancel the plan in the billing portal.
+        A top-up adds exactly what it costs. An upgrade can charge the saved card at once.
+        If the bank needs confirmation, open the returned url. An upgrade takes effect once paid.
+        A plan change that needs no page returns None for url and True for changed.
+        To go back to the free plan, cancel the plan in the billing portal.
         """
         if sum((plan is not None, top_up is not None, card)) != 1:
             raise ValueError("checkout takes one of plan, top_up or card=True.")
@@ -5045,11 +5330,11 @@ class AsyncAgental:
     async def set_auto_reload(self, dollars: int | None) -> AutoReload:
         """Sets the auto-reload, or turns it off with None.
 
-        When the month's credits and the top-ups run out, the card saved at the last purchase
-        is charged for a top-up of this many US dollars, with tax, and its credits are added
+        When credits run out, it charges the plan's default card or, if none is set, the
+        account's default card for a top-up of this many US dollars, with tax. Credits are added
         at once, before any sandbox is stopped. At most three times a day, and not again for
-        a day after a card that would not pay. It needs a card saved first, by checkout():
-        billing().can_auto_reload says whether it can be set.
+        a day after a card that would not pay. A top-up may save a card without selecting it.
+        Check card() for a usable default before enabling auto-reload.
         """
         return build(AutoReload, await self._http.run(_core.one(Call("PUT", "/v1/billing/auto-reload", body={"dollars": dollars}))))
 
@@ -5080,7 +5365,7 @@ class AsyncAgental:
             starting_after = page.next
 
     async def card(self) -> BillingCard:
-        """The card the account pays with now, the one an auto-reload charges: its brand, last four, expiry and wallet, or None where none is saved."""
+        """The card the account pays with now, the one an auto-reload charges: its brand, last four, expiry and wallet, or None when no usable default card is available."""
         return build(BillingCard, await self._http.run(_core.one(Call("GET", "/v1/billing/card", replay=True))))
 
     async def billing_details(self) -> BillingDetails:
