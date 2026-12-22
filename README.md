@@ -115,7 +115,7 @@ sandbox.commands.delete(dev.id)
 A job runs a command in a sandbox you keep, or in a fresh one made from a template for each run: every so often, on a cron, once, or only when asked.
 
 ```python
-tick = agental.jobs.create(sandbox="scraper", command="python scrape.py", every="1h", name="scrape")
+tick = agental.jobs.create(sandbox="scraper", command="python3 scrape.py", every="1h", name="scrape")
 agental.jobs.create(sandbox="scraper", command="./digest.sh", cron="0 7 * * 1-5", time_zone="Europe/Sofia")
 
 run = agental.jobs.run("scrape", wait=600)  # one run now, waited for: outcome, exit_code, stdout, stderr
@@ -140,7 +140,7 @@ for run in agental.jobs.runs("tests"):
 # Inputs: the variables a run is given, as its command's environment.
 agental.jobs.create(
     sandbox="scraper",
-    command='python report.py --day "$REPORT_DAY"',
+    command='python3 report.py --day "$REPORT_DAY"',
     name="report",
     inputs={"REPORT_DAY": "yesterday", "API_TOKEN": {"default": "s3cret", "secret": True}},
 )
@@ -594,7 +594,7 @@ running = agental.running_over_time()
 print(running.points[-1].running)
 ```
 
-A sandbox has no point for a moment it was stopped at, and its `reading` is then `None`. A figure its server did not have is `None` too. `complete` is false when a server did not answer, and readings may then be missing. A `datetime` must say its time zone. `agental.policy().metrics` says whether sandboxes are read where you are: where they are not, both `metrics` calls raise an `ApiError` with the code `metrics_unavailable`. `running_over_time` answers either way.
+A sandbox has no point for a moment it was stopped at, and its `reading` is then `None`. A figure its server did not have is `None` too. `complete` is false when a server the sandbox ran on did not answer, and readings may then be missing. A `datetime` must say its time zone. `agental.policy().metrics` says whether sandboxes are read where you are: where they are not, both `metrics` calls raise an `ApiError` with the code `metrics_unavailable`. `running_over_time` answers either way.
 
 ## What it costs
 

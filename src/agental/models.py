@@ -3469,7 +3469,7 @@ class SandboxMetrics:
     kept_days: int
     #: Oldest first. There is no point for a moment the sandbox was stopped at.
     points: list[MetricsReading]
-    #: False when a server did not answer, so that readings it holds may be missing.
+    #: False when a server it ran on did not answer, so that readings it holds may be missing.
     complete: bool
 
 
@@ -3488,7 +3488,7 @@ class MetricsAtMoment:
 
     at: str
     sandboxes: list[SandboxAtMoment]
-    #: False when a server did not answer, so that a sandbox on it has no reading though it was running.
+    #: False when a server one of them ran on did not answer, so that a sandbox on it has no reading though it was running.
     complete: bool
 
 
@@ -3630,7 +3630,7 @@ class RunsOnSandbox:
     size: str
     #: Whether a job holds it now.
     busy: bool
-    #: Kept as a failed job left it until this time, and given to no job. None for a sandbox in its pool.
+    #: Kept as a failed job left it until this time, and then deleted. None for any other.
     held_until: str | None = None
 
 
@@ -3682,11 +3682,11 @@ class RunsOnWaits:
 
 @dataclass
 class RunsOnRepository:
-    """A repository's runs-on pool: how many sandboxes of each size it keeps, the template they are made on, and the ones it has."""
+    """A repository's runs-on pool: how many jobs of each size it runs at once, the template their sandboxes are made on, and the ones it has."""
 
     #: owner/name, in lower case.
     repository: str
-    #: The most sandboxes of each size its pool keeps. None: the deployment's.
+    #: The most jobs of each size it runs at once. None: the deployment's.
     pool_max: int | None
     #: The template its pool sandboxes are made on. None: the empty runs-on template. A fork's job always gets the empty one.
     template_id: str | None
@@ -3713,7 +3713,7 @@ class RunsOnRepositories:
 
 @dataclass
 class InsightSubject:
-    """What an insight is about: a repository (owner/name), a webhook, the organization, a subscription, or a connection."""
+    """What an insight is about: a repository (owner/name), a webhook, the organization, a subscription, a connection, a guild role, a sandbox or a job."""
 
     type: str
     id: str
@@ -3736,10 +3736,11 @@ class Insight:
     #: Stable while the same thing goes on: its kind and what it is about.
     id: str
     #: ci_pool_full, webhook_failing, webhook_off, credits_low, subscription_stale, connection_signed_out,
-    #: connection_renewal_failing, connection_ending, connection_service_refused or connection_request_refused.
+    #: connection_renewal_failing, connection_ending, connection_service_refused, connection_request_refused,
+    #: guild_role_cap_reached, deletion_scheduled, sandbox_failed, job_failing or job_paused.
     #: New kinds are added as features are: read an unknown one by its title and detail.
     kind: str
-    #: ci_runners, webhooks, billing, subscriptions or connections.
+    #: ci_runners, webhooks, billing, subscriptions, connections, guilds, sandboxes or jobs.
     area: str
     subject: InsightSubject
     title: str

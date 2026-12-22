@@ -3437,8 +3437,8 @@ class Sandbox:
 
         Without since, the last hour. step_seconds is the seconds between two points, 60
         at the least. There is no point for a moment it was stopped at. complete is False
-        when a server did not answer, and readings may then be missing. Only where
-        policy() says metrics.
+        when a server it ran on did not answer, and readings may then be missing. Only
+        where policy() says metrics.
         """
         query = _window(since, until, step_seconds)
         return build(SandboxMetrics, self._http.run(_core.one(Call("GET", f"{self._path}/metrics", query=query, replay=True))))
@@ -5647,7 +5647,7 @@ class Agental:
         self._http.run(_core.one(Call("DELETE", f"/v1/claude/connections/{quote(connection_id, safe='')}")))
 
     def runs_on_repositories(self) -> RunsOnRepositories:
-        """GitHub Actions jobs on sandboxes: each repository's pool, how many sandboxes of each size it keeps and the template they are made on.
+        """GitHub Actions jobs on sandboxes: each repository's pool, how many jobs of each size it runs at once and the template their sandboxes are made on.
 
         available is False where jobs do not run on sandboxes here. GitHub itself is connected
         in the console.
@@ -5657,7 +5657,7 @@ class Agental:
     def set_runs_on_repository(self, repository: str, *, pool_max: int | None = _UNSET, template_id: str | None = _UNSET, size: str | None = _UNSET) -> RunsOnRepository:
         """Sets a repository's pool, given as owner/name.
 
-        pool_max is 1 to 100 sandboxes of each size, template_id one of your templates, and size
+        pool_max is 1 to 100 jobs of each size at once, template_id one of your templates, and size
         what a plain runs-on: agental job gets (tiny, small, medium, large or xlarge), each None for the
         default and left out to keep what was set. The template is used only where GitHub says the
         repository is private and runs no workflows from fork pull requests.
@@ -5715,8 +5715,9 @@ class Agental:
     def list_insights(self) -> list[Insight]:
         """What needs your attention now, the most pressing first, each with where it is put right.
 
-        A CI pool too small, a webhook failing or turned off, credits running low. Worked out on
-        each call; an empty list when nothing does. Billing items come only to an owner or admin.
+        Stored data due to be deleted, a sandbox failed, a job failing or paused by itself, a webhook
+        failing or turned off, credits running low, a CI pool too small. Worked out on each call; an
+        empty list when nothing does. Billing items come only to an owner or admin.
         """
         answer = self._http.run(_core.one(Call("GET", "/v1/insights", replay=True)))
         return [build(Insight, each) for each in answer["insights"]]
