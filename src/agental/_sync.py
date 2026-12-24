@@ -128,6 +128,8 @@ from .models import (
     SandboxE2ERelay,
     SandboxE2ETunnel,
     ImageDetail,
+    ImageSecurity,
+    SoftwareUpdates,
     OrganizationSiteAnalytics,
     SiteAnalytics,
     Job,
@@ -2890,6 +2892,14 @@ class Sandbox:
         """As it was last read: running, stopped, or on its way to one of them."""
         return self.info.status
 
+    def software_updates(self) -> SoftwareUpdates:
+        """The software active on this sandbox, the eligible update and any pending change."""
+        return build(SoftwareUpdates, self._http.run(_core.one(Call("GET", f"{self._path}/software-updates", replay=True))))
+
+    def image_security(self) -> ImageSecurity:
+        """The scan of the managed image this sandbox came from. Changes inside the sandbox are outside its scope."""
+        return build(ImageSecurity, self._http.run(_core.one(Call("GET", f"{self._path}/image-security", replay=True))))
+
     def refresh(self) -> Sandbox:
         self._read(self._http.run(_core.one(Call("GET", self._path, replay=True))))
         return self
@@ -2907,7 +2917,8 @@ class Sandbox:
         """Changes its name, or how many seconds it runs after each start before its time limit acts (deletes it, unless on_timeout says stop or pause). ttl_seconds=None is the deployment's default.
 
         A ttl_seconds set while it runs puts its stop back to its last start and the new
-        ttl_seconds, in place of one set_auto_stop() moved. tags are put in place of its own,
+        ttl_seconds, in place of one set_auto_stop() moved; one that would delete it within a
+        minute is refused (ApiError auto_stop_too_soon). tags are put in place of its own,
         and metadata is merged into its own, None taking a key away: its template's stay, and
         are changed on the template. spot changes a spot sandbox's on_reclaim or warn_at; None
         makes it a standard sandbox at the list price from then on, which, while it runs, needs room
@@ -4555,6 +4566,14 @@ class Images:
     def __init__(self, http: _Http) -> None:
         self._http = http
 
+    def updates(self) -> SoftwareUpdates:
+        """The organization's managed software update policy and current default for new sandboxes."""
+        return build(SoftwareUpdates, self._http.run(_core.one(Call("GET", "/v1/software-updates", replay=True))))
+
+    def security(self) -> ImageSecurity:
+        """The managed default image, its scan and your organization's policy for new sandboxes."""
+        return build(ImageSecurity, self._http.run(_core.one(Call("GET", "/v1/image-security", replay=True))))
+
     def list(self) -> builtins.list[Image]:
         """Every image, by name, each with its current build in each home and the number of one under way."""
         body = self._http.run(_core.one(Call("GET", "/v1/images", replay=True)))
@@ -4921,9 +4940,12 @@ class Offload:
         """Turns offload on or off, and answers the setting as it is now.
 
         On, a new sandbox that names no region is made on agental's servers, in the default
-        hosted region, when none of the organization's own servers has room under over_percent;
-        it is then a hosted sandbox, billed as one. A create that names the region own is never
-        offloaded. Off, such a create is refused with capacity_exceeded when the servers are full.
+        hosted region, when none of the organization's own servers has room under over_percent,
+        or when its size or its image can run only on agental's servers, even while the
+        organization's own have room; it is then a hosted sandbox, billed as one. A create that
+        names the region own is never offloaded. Off, such a create is refused: with
+        capacity_exceeded when the servers are full, and with size_not_here or image_not_built_here
+        when its size or its image cannot run on them.
         over_percent is 1 to 99, and left out stays as it was: 80 to begin with. Turning it on
         needs an Enterprise contract in force (enterprise_required); turning it off does not.
         """
@@ -5293,7 +5315,8 @@ class Agental:
 
     def policy(self) -> Policy:
         """What applies to every account here: how many sandboxes, how long one runs, whether ports get public addresses."""
-        return build(Policy, self._http.run(_core.one(Call("GET", "/v1/policy", replay=True))))
+        data = self._http.run(_core.one(Call("GET", "/v1/policy", replay=True)))
+        return build(Policy, {"imageSecurity": False, "softwareUpdates": False, **data})
 
     def prices(self) -> Prices:
         """What is sold: the list price an hour of each size, the plans with how each is billed, the top-ups, and the free plan's terms."""

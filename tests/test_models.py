@@ -53,6 +53,8 @@ NAMED = {
     "FileWritten": models.FileWritten,
     "Catalog": models.Catalog,
     "Policy": models.Policy,
+    "ImageSecurity": models.ImageSecurity,
+    "SoftwareUpdates": models.SoftwareUpdates,
     "SandboxUsage": models.SandboxUsage,
     "Usage": models.Usage,
     "SandboxEmail": models.SandboxEmail,

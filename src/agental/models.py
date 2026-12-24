@@ -2243,7 +2243,11 @@ TeamRole = Literal["owner", "admin", "member"]
 
 @dataclass
 class Organization:
-    """An organization the key's person is in: their own, or a team, with their role in it."""
+    """An organization the key owner belongs to.
+
+    For other organizations only id, name, personal and role are available.
+    The plan and sign-in fields are None when unavailable.
+    """
 
     id: str
     name: str
@@ -2251,13 +2255,13 @@ class Organization:
     #: The person's role in it.
     role: TeamRole | None
     #: Whether its plan lets it have members besides its owners: Pro, up to 10 people, and Business.
-    members_allowed: bool
+    members_allowed: bool | None = None
     #: Whether it requires two-factor sign-in of everyone in it.
-    require_two_factor: bool
+    require_two_factor: bool | None = None
     #: When that starts to hold, while the seven days' notice given with it runs. None once it holds, and when nothing is required.
     two_factor_starts_at: str | None = None
     #: Whether it requires everyone in it to sign in through its single sign-on.
-    require_sso: bool = False
+    require_sso: bool | None = None
     #: When that starts to hold, while its seven days' notice runs. None once it holds, and when it is not required.
     sso_starts_at: str | None = None
 
@@ -2737,6 +2741,10 @@ class Policy:
     residential_egress: bool = False
     #: Whether Claude Managed Agents' self-hosted environments can be connected here, so that their sessions' tool calls run in this account's sandboxes. False from an API older than that.
     managed_agents: bool = False
+    #: Whether scans of managed images and organization image policies are enabled.
+    image_security: bool = False
+    #: Whether the deployment offers managed software updates for existing sandboxes.
+    software_updates: bool = False
 
 
 @dataclass
@@ -4731,7 +4739,7 @@ class CoreDays:
 
 @dataclass
 class WeeklyWindow:
-    """A weekly window, by the wall clock of its time zone, in which the organization's own servers take a new agent."""
+    """A weekly maintenance window on its time zone's local clock."""
 
     #: monday to sunday.
     day: str
@@ -4757,7 +4765,8 @@ class OffloadSetting:
     """Whether new sandboxes go to agental's servers when an organization's own are busy, and how busy that is."""
 
     #: Whether a new sandbox that names no region is made on agental's servers when none of the
-    #: organization's own has room under over_percent. It is then a hosted sandbox, billed as one.
+    #: organization's own has room under over_percent, or when its size or its image can run only
+    #: there. It is then a hosted sandbox, billed as one.
     enabled: bool
     #: How used a server of the organization's may be, in memory, CPU or disk, and still take a new sandbox while offload is on.
     over_percent: int
@@ -4827,6 +4836,95 @@ class OffloadSent:
     #: How many it sent since then, whether or not all are listed.
     count: int
     sent: list[OffloadSentSandbox]
+
+
+@dataclass
+class SoftwareUpdatePolicy:
+    """How the organization selects managed software for its existing sandboxes."""
+
+    mode: Literal["automatic", "scheduled", "pinned"]
+    window: WeeklyWindow | None
+
+
+@dataclass
+class SoftwareUpdateChange:
+    """A package version with findings. None means it is no longer listed."""
+
+    package: str
+    from_: str
+    to: str | None
+
+
+@dataclass
+class SoftwareUpdates:
+    """The managed software policy and, for one sandbox, the active and eligible versions."""
+
+    enabled: bool
+    can_manage: bool
+    policy: SoftwareUpdatePolicy
+    current: str | None
+    target: str | None
+    status: Literal["disabled", "unsupported", "current", "available", "scheduled", "pending", "paused", "retired", "blocked", "rolled_back", "failed", "unknown"]
+    reason: str | None
+    scheduled_at: str | None
+    pending: str | None
+    retired_at: str | None
+    changes: list[SoftwareUpdateChange]
+    fixed: int | None
+    can_restart: bool
+    can_queue: bool
+
+
+@dataclass
+class ImageSecurityFinding:
+    """One advisory for a package installed in a managed image."""
+
+    id: str
+    package: str
+    version: str
+    fixed_in: str | None
+    severity: Literal["critical", "high", "medium", "low", "unknown"]
+    #: Whether every copy of the package is on the managed software drive. None from a scan that does not say.
+    on_software_drive: bool | None = None
+
+
+@dataclass
+class ImageSecurityReport:
+    """A scan of the packages in a specific managed image build."""
+
+    schema_version: int
+    image: str
+    manifest_sha256: str
+    software_sha256: str
+    sbom_sha256: str
+    scanned_at: str
+    db_updated_at: str
+    packages: int
+    findings: list[ImageSecurityFinding]
+
+
+@dataclass
+class ImageSecurityPolicy:
+    """The organization's rules for creating sandboxes from the default image."""
+
+    mode: Literal["latest", "review"]
+    block_at: Literal["none", "critical", "high"]
+    reviewed_image: str | None
+
+
+@dataclass
+class ImageSecurity:
+    """Security status of a managed image. A current scan can describe an older build."""
+
+    enabled: bool
+    can_manage: bool
+    image: str | None
+    current_image: str | None
+    status: Literal["disabled", "unavailable", "custom", "stale", "current"]
+    report: ImageSecurityReport | None
+    policy: ImageSecurityPolicy
+    #: Any hold on new sandboxes using the default image.
+    blocked_reason: Literal["review_required", "scan_required", "severity_blocked"] | None
 
 
 @dataclass

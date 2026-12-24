@@ -115,6 +115,68 @@ def scripted(*answers: httpx.Response | Exception) -> tuple[Agental, Script]:
     return client, script
 
 
+def test_software_updates_are_off_before_the_server_reports_them() -> None:
+    agental, _ = scripted(answer(200, {}), answer(200, {"softwareUpdates": True}))
+    assert agental.policy().software_updates is False
+    assert agental.policy().software_updates is True
+
+
+def test_software_updates_read_the_policy_and_preserve_the_active_version_of_a_paused_sandbox() -> None:
+    policy = {
+        "enabled": True, "canManage": False, "current": None, "target": "base-2026.12.22", "status": "current",
+        "policy": {"mode": "scheduled", "window": {"day": "monday", "hour": 3, "hours": 2, "timeZone": "Europe/Sofia"}},
+        "pending": None, "reason": None, "scheduledAt": None, "retiredAt": None, "changes": [], "fixed": None,
+        "canRestart": False, "canQueue": False,
+    }
+    paused = {
+        **policy, "current": "base-2026.12.19", "status": "paused", "pending": "base-2026.12.22",
+        "changes": [{"package": "demo", "from": "1.0", "to": None}], "fixed": 1,
+    }
+    agental, script = scripted(answer(200, policy), answer(200, sandbox()), answer(200, paused))
+    default = agental.images.updates()
+    assert default.current is None and default.policy.mode == "scheduled"
+    assert default.policy.window and default.policy.window.time_zone == "Europe/Sofia"
+    status = agental.sandboxes.get("lab").software_updates()
+    assert status.current != status.pending and status.pending == default.target
+    assert status.changes[0].from_ == "1.0" and status.changes[0].to is None
+    assert [(r.method, r.url.path) for r in script.sent] == [
+        ("GET", "/v1/software-updates"), ("GET", "/v1/sandboxes/lab"), ("GET", f"/v1/sandboxes/{ID}/software-updates"),
+    ]
+
+
+def test_image_security_is_off_before_the_server_reports_it() -> None:
+    agental, _ = scripted(answer(200, {}), answer(200, {"imageSecurity": True}))
+    assert agental.policy().image_security is False
+    assert agental.policy().image_security is True
+
+
+def test_image_security_distinguishes_the_default_from_the_image_a_sandbox_uses() -> None:
+    current = {
+        "enabled": True, "canManage": False, "image": "base-2026.12.20", "currentImage": "base-2026.12.20",
+        "status": "unavailable", "report": None, "blockedReason": "scan_required",
+        "policy": {"mode": "review", "blockAt": "critical", "reviewedImage": "base-2026.12.19"},
+    }
+    older = {
+        **current, "image": "base-2026.12.19", "status": "stale",
+        "report": {
+            "schemaVersion": 1, "image": "base-2026.12.19", "softwareSha256": "1" * 64, "manifestSha256": "2" * 64, "sbomSha256": "3" * 64,
+            "scannedAt": "2026-12-19T13:00:00Z", "dbUpdatedAt": "2026-12-19T12:00:00Z", "packages": 12,
+            "findings": [{"id": "GHSA-test", "package": "demo", "version": "1.0", "fixedIn": "1.1", "severity": "high"}],
+        },
+    }
+    agental, script = scripted(answer(200, current), answer(200, sandbox()), answer(200, older))
+    default = agental.images.security()
+    assert default.report is None and default.blocked_reason == "scan_required"
+    assert default.policy.reviewed_image == older["image"]
+    status = agental.sandboxes.get("lab").image_security()
+    assert status.image != status.current_image and status.status == "stale"
+    assert status.report and status.report.sbom_sha256 == "3" * 64
+    assert status.report.findings[0].fixed_in == "1.1"
+    assert [(r.method, r.url.path) for r in script.sent] == [
+        ("GET", "/v1/image-security"), ("GET", "/v1/sandboxes/lab"), ("GET", f"/v1/sandboxes/{ID}/image-security"),
+    ]
+
+
 def test_a_stop_sends_no_body_and_refuses_keep_memory_before_sending_anything() -> None:
     agental, script = scripted(
         answer(200, sandbox()),
@@ -3332,6 +3394,16 @@ def test_a_tag_that_is_not_one_is_refused_before_anything_is_sent_so_no_word_can
         with pytest.raises(AgentalError):
             call(bad)
     assert len(script.sent) == 2
+
+
+def test_membership_only_does_not_claim_sign_in_rules_are_disabled() -> None:
+    other = {"id": "org_other", "name": "Other", "personal": False, "role": "admin"}
+    agental, _ = scripted(answer(200, {"organizations": [other]}))
+    membership = agental.organizations.list()[0]
+    assert membership.name == "Other"
+    assert membership.members_allowed is None
+    assert membership.require_two_factor is None
+    assert membership.require_sso is None
 
 
 def test_a_teams_members_and_invites_are_read_and_changed_through_organizations() -> None:
