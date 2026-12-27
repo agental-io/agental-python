@@ -1235,6 +1235,8 @@ class SandboxTemplate:
     #: Of those, the ones kept out of the sandbox, as it has them.
     hidden: list[str]
     files: list[str]
+    #: It gets none of its template's variables, files or secrets, for good: a connected app made it, or what it was copied from.
+    without_secrets: bool = False
 
 
 @dataclass

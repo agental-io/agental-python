@@ -2416,7 +2416,7 @@ def test_a_sandbox_is_made_from_a_template_and_put_on_another() -> None:
     agental, script = scripted(
         answer(200, listed),
         answer(201, sandbox(templateId="tpl_0000000000000002")),
-        answer(200, on_template()),
+        answer(200, on_template(withoutSecrets=True)),
         answer(200, on_template(templateId="tpl_0000000000000001", name="default", default=True, upToDate=True, variables=["TOKEN"])),
         answer(200, listed),
     )
@@ -2425,7 +2425,8 @@ def test_a_sandbox_is_made_from_a_template_and_put_on_another() -> None:
     made = agental.sandboxes.create("on-it", template=found)
     assert script.body(1) == {"name": "on-it", "templateId": "tpl_0000000000000002"}
     assert made.info.template_id == "tpl_0000000000000002"
-    assert made.template().up_to_date is False
+    on = made.template()
+    assert (on.up_to_date, on.without_secrets) == (False, True)
     assert (script.sent[2].method, script.sent[2].url.path) == ("GET", f"/v1/sandboxes/{ID}/template")
     moved = made.set_template("tpl_0000000000000001")
     assert script.body(3) == {"templateId": "tpl_0000000000000001"}
