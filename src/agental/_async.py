@@ -130,8 +130,8 @@ from .models import (
     ImageDetail,
     ImageSecurity,
     SoftwareUpdates,
-    OrganizationSiteAnalytics,
-    SiteAnalytics,
+    OrganizationEndpointAnalytics,
+    EndpointAnalytics,
     Job,
     JobRun,
     JobRunWithOutput,
@@ -158,6 +158,18 @@ from .models import (
     Restored,
     RunningOverTime,
     SandboxAutoStop,
+    SandboxCapabilities,
+    CapabilityPolicy,
+    CapabilityGrants,
+    TemplateCapabilityRevision,
+    CapabilityEmailSent,
+    CapabilityStopped,
+    CapabilitySnapshot,
+    CapabilityFork,
+    CapabilityChildren,
+    CapabilityResult,
+    CapabilityDeleted,
+    PublishedEndpoint,
     SandboxEmail,
     SandboxImage,
     SandboxInfo,
@@ -245,6 +257,16 @@ class _Http:
 
     def _query(self, call: Call) -> dict[str, str | list[str]]:
         return {name: value for name, value in (call.query or {}).items() if value is not None}
+
+    async def require_capabilities(self, *, create_key: str | None = None) -> None:
+        # An old API may ignore the grant document.
+        policy = await self.send(Call("GET", "/v1/policy", replay=True, no_redirect=True))
+        enabled = policy.body.get("sandboxCapabilities") if isinstance(policy.body, dict) else None
+        # Explicit False still supports replaying an accepted create. Older APIs omit the field.
+        if enabled is False and create_key and create_key.strip():
+            return
+        if enabled is not True:
+            raise AgentalError("Sandbox capabilities are unavailable on this API. No change was sent.")
 
     async def send(self, call: Call) -> Answer:
         """The answer to a request that worked. One that did not is raised, after it was sent again if that was safe."""
@@ -2626,6 +2648,7 @@ class AsyncTemplate:
         on_timeout: Literal["delete", "stop", "pause"] = _UNSET,
         region: str | None = _UNSET,
         spot: Spot | None = _UNSET,
+        capabilities: CapabilityGrants = _UNSET,
     ) -> TemplateStart:
         """Sets what a sandbox made from it starts as, from now on.
 
@@ -2644,11 +2667,15 @@ class AsyncTemplate:
         "my-app@7" pins build 7. Not with a snapshot_id; left out it stays as it was, unless a
         snapshot_id is sent, which takes its place; None is our own image. Sandboxes made
         before keep their size, their disk, their time limit, their region and spot.
+        Omit capabilities to preserve the preset. {} saves a preset with no grants.
         """
         sent = (("snapshotId", snapshot_id), ("image", image), ("ttlSeconds", ttl_seconds), ("onTimeout", on_timeout), ("region", region))
         body: dict[str, Any] = {"size": size, **{key: value for key, value in sent if value is not _UNSET}}
         if spot is not _UNSET:
             body["spot"] = None if spot is None else json_of(spot)
+        if capabilities is not _UNSET:
+            await self._http.require_capabilities()
+            body["capabilities"] = capabilities
         start = build(TemplateStart, await self._http.run(_core.one(Call("PUT", f"{self._path}/start", body=body, replay=True))))
         self.info.start = start
         return start
@@ -2819,6 +2846,137 @@ class AsyncTemplates:
         return AsyncTemplate(self._http, await self._http.run(_core.one(Call("POST", "/v1/templates", body=body))))
 
 
+class AsyncSandboxSelf:
+    """Use only the current sandbox's identity. Never uses the account key or a saved sign-in."""
+
+    def __init__(self, *, http_client: httpx.AsyncClient | None = None, max_retries: int = 3, retry_delay: float = 1.0) -> None:
+        sandbox_id = os.environ.get("AGENTAL_SANDBOX_ID", "").strip()
+        token = os.environ.get("AGENTAL_SANDBOX_TOKEN", "").strip()
+        url = os.environ.get("AGENTAL_API_URL", "").strip()
+        if not sandbox_id or not token.startswith(f"ags_{sandbox_id}.") or not url:
+            raise AgentalError("AsyncSandboxSelf requires AGENTAL_SANDBOX_ID, its AGENTAL_SANDBOX_TOKEN and AGENTAL_API_URL inside the sandbox.")
+        # A default HTTP auth handler can replace the sandbox's Authorization header.
+        if http_client is not None and http_client.auth is not None:
+            raise AgentalError("AsyncSandboxSelf requires an HTTP client without its own authentication.")
+        self._http = _Http(_core.settings(token, url, max_retries, retry_delay, 2.0), http_client, "https://s3.agental.io")
+        self._sandbox_id = sandbox_id
+        self._path = f"/v1/sandboxes/{quote(sandbox_id, safe='')}"
+
+    async def auto_stop(self) -> SandboxAutoStop:
+        """Read the deadline and expiry action even when discovery is unavailable. This grants no write access."""
+        return build(SandboxAutoStop, (await self._http.send(Call("GET", f"{self._path}/auto-stop", replay=True, no_redirect=True))).body)
+
+    async def capabilities(self) -> SandboxCapabilities:
+        """Read the effective grants and deadline, including the action on expiry. Refresh after each change."""
+        return build(SandboxCapabilities, (await self._http.send(Call("GET", f"{self._path}/capabilities", replay=True, no_redirect=True))).body)
+
+    async def extend_deadline(
+        self, *, expected_auto_stop_at: str, idempotency_key: str, at: str | datetime | None = None, in_seconds: int | None = None
+    ) -> SandboxAutoStop:
+        """Extend an existing deadline within the granted allowance. in_seconds is from now. Reuse the key and exact input on retry.
+
+        Extra runtime is billed. Expiry deletes the sandbox and disk unless on_timeout is stop or pause.
+        """
+        if not expected_auto_stop_at or not idempotency_key or (at is None) == (in_seconds is None):
+            raise ValueError("Give expected_auto_stop_at, idempotency_key and exactly one of at and in_seconds.")
+        body: dict[str, Any] = {"at": _core.iso(at)} if at is not None else {"inSeconds": in_seconds}
+        body["expectedAutoStopAt"] = expected_auto_stop_at
+        self._key(idempotency_key)
+        await self._http.require_capabilities()
+        if (await self.capabilities()).mode != "managed":
+            raise AgentalError("A managed policy is required to extend the deadline.")
+        call = Call("PUT", f"{self._path}/auto-stop", body=body, headers={"Idempotency-Key": idempotency_key}, replay=True, no_redirect=True)
+        return build(SandboxAutoStop, (await self._http.send(call)).body)
+
+    @staticmethod
+    def _key(key: str) -> str:
+        if not re.fullmatch(r"[!-~]{8,200}", key):
+            raise ValueError("Give an idempotency_key of 8 to 200 visible ASCII characters.")
+        return key
+
+    @staticmethod
+    def _child(child_id: str) -> str:
+        if not re.fullmatch(r"sbx_[a-zA-Z0-9_-]+", child_id):
+            raise ValueError("Give the child_id returned by fork().")
+        return f"forks/{child_id}"
+
+    async def _post(self, action: str, body: dict[str, Any], key: str) -> dict[str, Any]:
+        call = Call(
+            "POST", f"{self._path}/capabilities/{action}", body=body,
+            headers={"Idempotency-Key": self._key(key)}, replay=True, no_redirect=True,
+        )
+        response: dict[str, Any] = (await self._http.send(call)).body
+        return response
+
+    async def publish_endpoint(self, *, port: int, idempotency_key: str) -> PublishedEndpoint:
+        """Publish an eligible port with the owner's access setting. A published URL survives revocation."""
+        return build(PublishedEndpoint, await self._post("publish-endpoint", {"port": port}, idempotency_key))
+
+    async def email_owner(self, *, subject: str, text: str, idempotency_key: str) -> CapabilityEmailSent:
+        """Send a plain text message to the verified creator of this sandbox."""
+        return build(CapabilityEmailSent, await self._post("email-owner", {"subject": subject, "text": text}, idempotency_key))
+
+    async def stop(self, *, idempotency_key: str) -> CapabilityStopped:
+        """Stop this sandbox and retain the disk. All processes, including this caller, can end before the reply."""
+        return build(CapabilityStopped, await self._post("stop", {}, idempotency_key))
+
+    async def delete_self(self, *, confirm_id: str, idempotency_key: str) -> CapabilityDeleted:
+        """Permanently delete this sandbox and its disk. Any program in the VM can use this grant.
+
+        Saved snapshots remain. This cannot pause jobs. Pass the exact ID confirmed by the user.
+        The owner alone can require a verified disk-only recovery snapshot. The VM cannot waive it.
+        If recovery fails, the VM can remain stopped with its disk retained. The caller may end before the reply.
+        """
+        if confirm_id != self._sandbox_id:
+            raise ValueError("Give this sandbox's exact ID as confirm_id. Deletion cannot be undone.")
+        return build(CapabilityDeleted, await self._post("delete", {"confirmId": confirm_id}, idempotency_key))
+
+    async def snapshot(self, *, name: str, idempotency_key: str) -> CapabilitySnapshot:
+        """Take a snapshot within the count and storage allowances. Storage can incur charges."""
+        return build(CapabilitySnapshot, await self._post("snapshots", {"name": name}, idempotency_key))
+
+    async def fork(self, *, name: str, ttl_seconds: int, idempotency_key: str) -> CapabilityFork:
+        """Create a disk-only child with no delegated grants. The API deletes it on expiry."""
+        return build(CapabilityFork, await self._post("forks", {"name": name, "ttlSeconds": ttl_seconds}, idempotency_key))
+
+    async def forks(self) -> CapabilityChildren:
+        """List only this sandbox's direct capability forks."""
+        call = Call("GET", f"{self._path}/capabilities/forks", replay=True, no_redirect=True)
+        return build(CapabilityChildren, (await self._http.send(call)).body)
+
+    async def fork_exec(
+        self, *, child_id: str, command: Sequence[str], idempotency_key: str, timeout_ms: int | None = None
+    ) -> CapabilityResult:
+        """Run an argument vector in a direct child. Keep the key to retrieve the result."""
+        if isinstance(command, str) or not command:
+            raise ValueError("Give command as a non-empty list of arguments.")
+        body: dict[str, Any] = {"command": list(command)}
+        if timeout_ms is not None:
+            body["timeoutMs"] = timeout_ms
+        return build(CapabilityResult, await self._post(f"{self._child(child_id)}/exec", body, idempotency_key))
+
+    async def fork_result(self, *, child_id: str, key: str) -> CapabilityResult:
+        """Read a direct child's result by the original execution key. Does not launch another command."""
+        call = Call(
+            "GET", f"{self._path}/capabilities/{self._child(child_id)}/result",
+            query={"key": self._key(key)}, replay=True, no_redirect=True,
+        )
+        return build(CapabilityResult, (await self._http.send(call)).body)
+
+    async def fork_delete(self, *, child_id: str, idempotency_key: str) -> CapabilityDeleted:
+        """Delete a direct child and its disk."""
+        return build(CapabilityDeleted, await self._post(f"{self._child(child_id)}/delete", {}, idempotency_key))
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    async def __aenter__(self) -> AsyncSandboxSelf:
+        return self
+
+    async def __aexit__(self, kind: type[BaseException] | None, error: BaseException | None, trace: TracebackType | None) -> None:
+        await self.aclose()
+
+
 class AsyncSandbox:
     """One sandbox: a Linux machine of your own."""
 
@@ -2957,15 +3115,35 @@ class AsyncSandbox:
         self._read(await self._http.run(_core.one(Call("DELETE", f"{self._path}/tags/{_core.tag_segment(tag)}", replay=True))))
         return self
 
+    async def capabilities(self) -> SandboxCapabilities:
+        """The effective grants for this run, including current limits and refusal reasons."""
+        return build(SandboxCapabilities, (await self._http.send(Call("GET", f"{self._path}/capabilities", replay=True))).body)
+
+    async def capability_policy(self) -> CapabilityPolicy:
+        """The configured grants and revision. Requires owner or explicit delegation authority."""
+        return build(CapabilityPolicy, (await self._http.send(Call("GET", f"{self._path}/capability-policy", replay=True))).body)
+
+    async def set_capability_policy(self, revision: int, capabilities: CapabilityGrants) -> CapabilityPolicy:
+        """Replace the grants for every process and future run. Re-read after an uncertain result."""
+        body = {"revision": revision, "capabilities": capabilities}
+        return build(CapabilityPolicy, (await self._http.send(Call("PUT", f"{self._path}/capability-policy", body=body))).body)
+
+    async def revoke_capabilities(self, revision: int) -> CapabilityPolicy:
+        """Block future use. Existing deadlines and published endpoints stay in effect."""
+        return await self.set_capability_policy(revision, {})
+
     async def auto_stop(self) -> SandboxAutoStop:
         """When its time limit is to run out, how many seconds that is from now, and what decided it.
 
         set_by says whether that is its last start and ttl_seconds, or a move of that time.
         on_timeout says what the limit then does: "delete" deletes it, with its disk.
         auto_stop_at is None when it is not running, or has no time limit. info.auto_stop_at
-        follows, without another read.
+        follows, without another read. For a temporary child, capability_expires_at is the
+        fixed time it and its disk are deleted, even while stopped.
         """
         stop = build(SandboxAutoStop, await self._http.run(_core.one(Call("GET", f"{self._path}/auto-stop", replay=True))))
+        if stop.capability_expires_at is not None:
+            self.info.capability_expires_at = stop.capability_expires_at
         self.info.auto_stop_at, self.info.ttl_seconds = stop.auto_stop_at, stop.ttl_seconds
         return stop
 
@@ -3330,6 +3508,7 @@ class AsyncSandbox:
         From then on the two share nothing. Nothing that was running here is started in the
         copy. max_burst_fee_micros and max_burst_wait are as for Sandboxes.create().
 
+        An explicit policy requires a disk-only fork. The copy starts without grants.
         With memory=True the copy goes on from where this one was instead: every process
         running on, with what it held in memory, under the copy's own address, machine id and
         SSH host key. Its processes still hold this sandbox's environment, its token among them,
@@ -3377,7 +3556,7 @@ class AsyncSandbox:
         """Gives a port an address.
 
         With public, the default, it has a url while the sandbox is running: anyone can open it, or with access
-        "organization" only your organization's people, signed in to agental, and keys with site.open sent in
+        "organization" only your organization's people, signed in to agental, and keys with endpoint.open sent in
         X-Agental-Key. What listens must listen on 0.0.0.0.
         """
         body: dict[str, object] = {"port": port, "title": title or f"port-{port}", "public": public}
@@ -3389,54 +3568,78 @@ class AsyncSandbox:
         body = await self._http.run(_core.one(Call("GET", f"{self._path}/host", replay=True)))
         return [build(HostRoute, each) for each in body["routes"]]
 
-    async def sites(self) -> list[HostRoute]:
-        """Sites (Network → Endpoints in the console), oldest first. Excludes removed and API-only routes."""
+    async def endpoints(self) -> list[HostRoute]:
+        """Its endpoints (Network → Endpoints in the console), oldest first. Excludes removed and API-only routes."""
         return [route for route in await self.routes() if route.public and not route.hidden]
 
-    async def add_site(self, port: int, *, title: str | None = None, access: Literal["anyone", "organization"] | None = None) -> HostRoute:
+    async def add_endpoint(self, port: int, *, title: str | None = None, access: Literal["anyone", "organization"] | None = None) -> HostRoute:
         """Gives a port a url while the sandbox runs: anyone can open it, or with access "organization" only your
-        organization's people, signed in, and keys with site.open. Serve plain HTTP or WebSocket upgrades on 0.0.0.0."""
+        organization's people, signed in, and keys with endpoint.open. Serve plain HTTP or WebSocket upgrades on 0.0.0.0."""
         return await self.expose(port, title=title, public=True, access=access)
 
-    async def set_site_access(self, site_id: str, access: Literal["anyone", "organization"]) -> HostRoute:
-        """Sets who may open a site, for every address of its port: anyone with the link, or only your organization's
-        people and keys with site.open. Made private, what was open through it is cut; made public, its sign-ins end.
+    async def set_endpoint_access(self, endpoint_id: str, access: Literal["anyone", "organization"]) -> HostRoute:
+        """Sets who may open an endpoint, for every address of its port: anyone with the link, or only your organization's
+        people and keys with endpoint.open. Made private, what was open through it is cut; made public, its sign-ins end.
 
-        Only one of this sandbox's sites: any other id is refused as not_found before anything changes.
+        Only one of this sandbox's endpoints: any other id is refused as not_found before anything changes.
         """
-        await self._require_site(site_id)
+        await self._require_endpoint(endpoint_id)
         body = {"access": access}
-        return build(HostRoute, await self._http.run(_core.one(Call("PUT", f"/v1/host-routes/{quote(site_id, safe='')}/access", body=body, replay=True))))
+        return build(HostRoute, await self._http.run(_core.one(Call("PUT", f"/v1/endpoints/{quote(endpoint_id, safe='')}/access", body=body, replay=True))))
 
-    async def remove_site(self, site_id: str) -> HostRoute:
-        """Takes a site away for good: its url stops working now, and adding the port again gives a new one.
+    async def remove_endpoint(self, endpoint_id: str) -> HostRoute:
+        """Takes an endpoint away for good: its url stops working now, and adding the port again gives a new one.
 
-        Only one of this sandbox's sites: any other id, of another sandbox or of a port reached only through the API,
+        Only one of this sandbox's endpoints: any other id, of another sandbox or of a port reached only through the API,
         is refused as not_found before anything is taken away.
         """
-        await self._require_site(site_id)
-        return build(HostRoute, await self._http.run(_core.one(Call("POST", f"/v1/host-routes/{quote(site_id, safe='')}/hide", replay=True))))
+        await self._require_endpoint(endpoint_id)
+        return build(HostRoute, await self._http.run(_core.one(Call("POST", f"/v1/endpoints/{quote(endpoint_id, safe='')}/hide", replay=True))))
 
-    async def site_analytics(self, site_id: str, *, range: Literal["24h", "7d"] | None = None) -> SiteAnalytics:
-        """Traffic and visitor figures for one site (Network → Endpoints in the console).
+    async def endpoint_analytics(self, endpoint_id: str, *, range: Literal["24h", "7d"] | None = None) -> EndpointAnalytics:
+        """Traffic and visitor figures for one endpoint (Network → Endpoints in the console).
 
         Use traffic.requests for all responses in the covered period. If traffic is None, totals are unavailable.
         The original requests and errors apply visitor filters and cover only today UTC for 24h.
-        A visit is one address and browser on one site on one UTC day. Other sandboxes' sites return not_found.
+        A visit is one address and browser on one endpoint on one UTC day. Other sandboxes' endpoints return not_found.
         """
-        await self._require_site(site_id)
+        await self._require_endpoint(endpoint_id)
         query = {"range": range}
-        return build(SiteAnalytics, await self._http.run(_core.one(Call("GET", f"/v1/host-routes/{quote(site_id, safe='')}/analytics", query=query, replay=True))))
+        return build(EndpointAnalytics, await self._http.run(_core.one(Call("GET", f"/v1/endpoints/{quote(endpoint_id, safe='')}/analytics", query=query, replay=True))))
 
-    async def set_site_analytics(self, site_id: str, enabled: bool) -> SiteAnalytics:
-        """Turns a site's analytics on or off. Off deletes its figures at once. Only one of this sandbox's sites, as site_analytics."""
-        await self._require_site(site_id)
+    async def set_endpoint_analytics(self, endpoint_id: str, enabled: bool) -> EndpointAnalytics:
+        """Turns an endpoint's analytics on or off. Off deletes its figures at once. Only one of this sandbox's endpoints, as endpoint_analytics."""
+        await self._require_endpoint(endpoint_id)
         body = {"enabled": enabled}
-        return build(SiteAnalytics, await self._http.run(_core.one(Call("PUT", f"/v1/host-routes/{quote(site_id, safe='')}/analytics", body=body, replay=True))))
+        return build(EndpointAnalytics, await self._http.run(_core.one(Call("PUT", f"/v1/endpoints/{quote(endpoint_id, safe='')}/analytics", body=body, replay=True))))
 
-    async def _require_site(self, site_id: str) -> None:
-        if not any(site.id == site_id for site in await self.sites()):
-            raise ApiError(404, "not_found", f"{site_id} is not a site of this sandbox.")
+    async def _require_endpoint(self, endpoint_id: str) -> None:
+        if not any(endpoint.id == endpoint_id for endpoint in await self.endpoints()):
+            raise ApiError(404, "not_found", f"{endpoint_id} is not an endpoint of this sandbox.")
+
+    async def sites(self) -> list[HostRoute]:
+        """The old name of endpoints()."""
+        return await self.endpoints()
+
+    async def add_site(self, port: int, *, title: str | None = None, access: Literal["anyone", "organization"] | None = None) -> HostRoute:
+        """The old name of add_endpoint()."""
+        return await self.add_endpoint(port, title=title, access=access)
+
+    async def set_site_access(self, site_id: str, access: Literal["anyone", "organization"]) -> HostRoute:
+        """The old name of set_endpoint_access()."""
+        return await self.set_endpoint_access(site_id, access)
+
+    async def remove_site(self, site_id: str) -> HostRoute:
+        """The old name of remove_endpoint()."""
+        return await self.remove_endpoint(site_id)
+
+    async def site_analytics(self, site_id: str, *, range: Literal["24h", "7d"] | None = None) -> EndpointAnalytics:
+        """The old name of endpoint_analytics()."""
+        return await self.endpoint_analytics(site_id, range=range)
+
+    async def set_site_analytics(self, site_id: str, enabled: bool) -> EndpointAnalytics:
+        """The old name of set_endpoint_analytics()."""
+        return await self.set_endpoint_analytics(site_id, enabled)
 
     async def usage(self, *, since: str | datetime | None = None, until: str | datetime | None = None) -> SandboxUsage:
         """How long it has run and what that comes to at the list price, and the mail it has had. Without since, its whole life."""
@@ -3464,6 +3667,7 @@ class AsyncSandboxes:
         name: str | None = None,
         *,
         template: AsyncTemplate | str | None = None,
+        capabilities: CapabilityGrants | TemplateCapabilityRevision = _UNSET,
         size: Size | None = None,
         region: str | Sequence[str] | None = None,
         wait_for_room: bool | None = None,
@@ -3535,6 +3739,9 @@ class AsyncSandboxes:
         names. One not connected now raises ApiError connection_missing, naming it, so you can send
         them to connect first. These take a key with secret.write that reaches the whole account.
 
+        Omitting capabilities or using {} grants no actions. {"useTemplateRevision": 7}
+        selects a specific saved preset. Every process in the sandbox can use the grants.
+
         If the create fails part way or its answer is lost, it is sent again with the same
         key, which gives the same machine back and never a second one. Pass
         idempotency_key yourself to be able to ask again after your process has died.
@@ -3547,7 +3754,15 @@ class AsyncSandboxes:
         retry_after_seconds when that is no longer, and is tried once more; it never waits for running_limit_reached. The sandbox's burst_fee_micros says
         what it paid.
         """
-        body: dict[str, Any] = {"name": name or _core.made("sbx")}
+        body: dict[str, Any] = {}
+        if capabilities is _UNSET:
+            body["name"] = name or _core.made("sbx")
+        else:
+            await self._http.require_capabilities(create_key=idempotency_key)
+            body["capabilities"] = capabilities
+            # The API derives an omitted name from the key, even on a retry from another process.
+            if name is not None:
+                body["name"] = name
         if template is not None:
             body["templateId"] = template if isinstance(template, str) else template.id
         if size is not None:
@@ -3834,6 +4049,8 @@ class AsyncBulkActions:
 
         filter takes list()'s arguments by name (status="running", tag="ci", metadata={...});
         ids names the sandboxes outright. action is stop, start, archive, snapshot, auto-stop or labels.
+        capabilityForkCount, when present, counts temporary children. Their disks are deleted
+        at their fixed expiry even while stopped.
         For a delete, jobsPaused says how many jobs run in them, which it pauses, and
         jobsPausedNames the first 10 of their names.
         """
@@ -5067,6 +5284,8 @@ class AsyncApiKeys:
         """
         if (preset is None) == (actions is None):
             raise ValueError("create takes preset or actions, one of them and not both.")
+        if actions is not None and "sandbox.delegate" in actions:
+            raise AgentalError("Only a signed-in organization owner can issue sandbox.delegate in the console.")
         key = CreateApiKey(
             name=name,
             preset=preset,
@@ -5208,7 +5427,8 @@ class AsyncOrganizations:
 class AsyncAgental:
     """The agental API.
 
-    api_key is read from AGENTAL_API_KEY when left out, and base_url from AGENTAL_API_URL,
+    Inside a sandbox, use AsyncSandboxSelf. The SDK never selects account credentials there.
+    Outside a sandbox, api_key defaults to AGENTAL_API_KEY and base_url to AGENTAL_API_URL,
     then https://agental.io. With neither key given, the one the agental command signed in
     with on this computer (npx agental@latest) is used, for the API it signed in to. A request that is safe to send again is sent again up to
     max_retries times, retry_delay seconds apart at the least, and what is waited for is
@@ -5283,12 +5503,12 @@ class AsyncAgental:
 
     async def host_routes(self) -> list[HostRoute]:
         """Every port given an address, across the account's sandboxes that the key reaches. A sandbox's own are in its routes()."""
-        answer = await self._http.run(_core.one(Call("GET", "/v1/host-routes", replay=True)))
+        answer = await self._http.run(_core.one(Call("GET", "/v1/endpoints", replay=True)))
         return [build(HostRoute, one) for one in answer["routes"]]
 
     async def hide_host_route(self, route_id: str) -> HostRoute:
         """Hides a port's address: it answers not found from then on. There is no undoing it; give the port an address again instead."""
-        return build(HostRoute, await self._http.run(_core.one(Call("POST", f"/v1/host-routes/{quote(route_id, safe='')}/hide", replay=True))))
+        return build(HostRoute, await self._http.run(_core.one(Call("POST", f"/v1/endpoints/{quote(route_id, safe='')}/hide", replay=True))))
 
     async def sizes(self) -> Catalog:
         """The sizes on offer, the regions, and how many of your sandboxes are creating, running or stopped."""
@@ -5316,7 +5536,7 @@ class AsyncAgental:
     async def policy(self) -> Policy:
         """What applies to every account here: how many sandboxes, how long one runs, whether ports get public addresses."""
         data = await self._http.run(_core.one(Call("GET", "/v1/policy", replay=True)))
-        return build(Policy, {"imageSecurity": False, "softwareUpdates": False, **data})
+        return build(Policy, {"sandboxCapabilities": False, "imageSecurity": False, "softwareUpdates": False, **data})
 
     async def prices(self) -> Prices:
         """What is sold: the list price an hour of each size, the plans with how each is billed, the top-ups, and the free plan's terms."""
@@ -5399,12 +5619,12 @@ class AsyncAgental:
         """The account's mail: the handle every address of its sandboxes carries, what its plan allows, and what it has had of that today."""
         return build(AccountEmail, await self._http.run(_core.one(Call("GET", "/v1/email", replay=True))))
 
-    async def organization_site_analytics(self) -> OrganizationSiteAnalytics:
-        """Whether the organization's sites are counted, whether turning that on needs informed, and how many days figures are kept."""
-        return build(OrganizationSiteAnalytics, await self._http.run(_core.one(Call("GET", "/v1/site-analytics", replay=True))))
+    async def organization_endpoint_analytics(self) -> OrganizationEndpointAnalytics:
+        """Whether the organization's endpoints are counted, whether turning that on needs informed, and how many days figures are kept."""
+        return build(OrganizationEndpointAnalytics, await self._http.run(_core.one(Call("GET", "/v1/endpoint-analytics", replay=True))))
 
-    async def set_organization_site_analytics(self, enabled: bool, *, informed: bool | None = None) -> OrganizationSiteAnalytics:
-        """Turns the organization's site analytics on or off. Off deletes every site's figures at once.
+    async def set_organization_endpoint_analytics(self, enabled: bool, *, informed: bool | None = None) -> OrganizationEndpointAnalytics:
+        """Turns the organization's endpoint analytics on or off. Off deletes every endpoint's figures at once.
 
         On Enterprise or with a server of your own, on is refused with 409 notice_required until informed is True.
         Show the full notice from that response before passing informed=True. It describes traffic and visitor
@@ -5414,7 +5634,15 @@ class AsyncAgental:
         body: dict[str, Any] = {"enabled": enabled}
         if informed is not None:
             body["informed"] = informed
-        return build(OrganizationSiteAnalytics, await self._http.run(_core.one(Call("PUT", "/v1/site-analytics", body=body, replay=True))))
+        return build(OrganizationEndpointAnalytics, await self._http.run(_core.one(Call("PUT", "/v1/endpoint-analytics", body=body, replay=True))))
+
+    async def organization_site_analytics(self) -> OrganizationEndpointAnalytics:
+        """The old name of organization_endpoint_analytics()."""
+        return await self.organization_endpoint_analytics()
+
+    async def set_organization_site_analytics(self, enabled: bool, *, informed: bool | None = None) -> OrganizationEndpointAnalytics:
+        """The old name of set_organization_endpoint_analytics()."""
+        return await self.set_organization_endpoint_analytics(enabled, informed=informed)
 
     async def limits(
         self,

@@ -14,7 +14,9 @@ Then `from agental import Agental`. Python 3.10 or later. It depends on `httpx` 
 
 ## Start
 
-Make an API key in the console and put it in `AGENTAL_API_KEY`.
+Outside a sandbox, make an API key in the console and put it in `AGENTAL_API_KEY`. Inside a sandbox, use [SandboxSelf](#sandbox-capabilities). The SDK never selects an account key automatically there.
+
+**Change in 2.0.** Either `AGENTAL_SANDBOX_ID` or `AGENTAL_SANDBOX_TOKEN` prevents automatic account sign-in, even in CI. Keep account operations on the external controller. Inside an Agental runner, use the job VM's run identity. If the identity is incomplete or expired, get a fresh run environment.
 
 ```python
 from agental import Agental
@@ -207,7 +209,7 @@ sandbox.resume()
 sandbox.start()  # waits until it is running, also when it has to be brought back from storage
 
 copy = sandbox.fork()  # a new sandbox with the same disk
-live = sandbox.fork(memory=True)  # or one that goes on from where it was, every process running on (Firecracker boxes only)
+live = sandbox.fork(memory=True)  # Firecracker only, when the source has no explicit capability policy
 
 snapshot = sandbox.snapshot("before-upgrade")
 sandbox.restore(snapshot.id)  # roll the disk back
@@ -285,6 +287,8 @@ agental.offload.get()
 
 ## When it stops
 
+For a temporary child, `sandbox.info.capability_expires_at` and `sandbox.auto_stop().capability_expires_at` give the fixed ISO time when the child and its disk are permanently deleted. This applies even when stopped and `auto_stop_at` is `None`. You cannot move or clear that time. Other sandboxes have `capability_expires_at=None`. Before a bulk action, check `preview.get("capabilityForkCount", 0)` for the number of temporary children selected.
+
 A sandbox is deleted once it has run for its time limit since its last start, unless you set `on_timeout` to `'stop'` (its disk is kept) or `'pause'` (its memory too). The limit is `ttl_seconds`, in seconds: give it when you make a sandbox, on a template's start, or later.
 
 ```python
@@ -308,9 +312,89 @@ sandbox.clear_auto_stop()
 - A sandbox runs until it is stopped, unless it has a time limit: from its create, its template, `update(ttl_seconds=...)`, or a moved stop.
 
 - Left out at a create, `ttl_seconds` is what the template's start says, and where that says none, the deployment's default. `None` is the deployment's default, whatever the template says. `agental.policy()` has `default_ttl_seconds` and `max_ttl_seconds`: a limit over the ceiling raises an `ApiError` with the code `ttl_too_long`.
-- Give `set_auto_stop` either `at`, a `datetime` with its time zone or an ISO 8601 string with its offset, or `in_seconds`, and not both: anything else raises a `ValueError` before it is sent. A moved stop is 60 seconds from now at the least and `max_ttl_seconds` from now at the most, or it raises `auto_stop_too_soon` or `auto_stop_too_far` and the stop stays as it was. Each move counts from now, so a sandbox runs on for as long as something keeps moving its stop. A sandbox that is not running raises `invalid_state`.
+- Give `set_auto_stop` either `at`, a `datetime` with its time zone or an ISO 8601 string with its offset, or `in_seconds`, and not both: anything else raises a `ValueError` before it is sent. A moved stop is 60 seconds from now at the least and `max_ttl_seconds` from now at the most, or it raises `auto_stop_too_soon` or `auto_stop_too_far` and the stop stays as it was. Account callers can repeat moves. A sandbox token can only move an existing deadline later within an explicit cumulative grant. A sandbox that is not running raises `invalid_state`.
 - A move holds until the sandbox stops: its next start goes by `ttl_seconds` again. `update(ttl_seconds=...)` while it runs puts the stop back to its last start and the new limit.
 - `set_by` is `ttl`, `account` for a move by one of your keys or the console, or `sandbox` for a move by the sandbox itself. Every move is the event `sandbox.auto_stop_set`.
+
+## Sandbox capabilities
+
+An organization owner can issue a key with explicit `sandbox.delegate` in the console. Keep it outside the sandbox. It needs the normal actions and reach for each operation, including `sandbox.auto-stop` for extension and `host` for publication. Neither `*` nor the admin preset includes delegation. The SDK checks API support before sending grants on a create or template start.
+
+For a create with grants, supply `idempotency_key` and reuse the exact input after a lost response. The API derives an omitted name from that key. An API that reports enrollment disabled can still replay an accepted create. If the support field is missing, the client sends no create.
+
+```python
+# Outside the sandbox. Every process in it shares this allowance.
+box = agental.sandboxes.create(
+    ttl_seconds=60, on_timeout="stop", idempotency_key="export-create-1",
+    capabilities={"extendDeadline": {"maxExtraSeconds": 30}},
+)
+policy = box.capability_policy()
+print(policy.revision, box.capabilities())
+```
+
+Omitting `capabilities` on create gives no grants, even with a template preset. Existing sandboxes without a policy also have no grants. Use `capabilities={}` for explicit none. Save an opt-in preset with `template.set_start(size, capabilities=grants)` and select its reviewed revision with `capabilities={"useTemplateRevision": 7}` on create, or send a subset. Omission on template edit keeps the preset.
+
+```python
+# Inside the sandbox, using its own token. Extend only when the work needs another 30 seconds.
+from datetime import datetime, timedelta
+from agental import SandboxSelf
+
+with SandboxSelf() as vm:
+    here = vm.capabilities()
+    grant = here.extend_deadline
+    if here.auto_stop_at and grant.allowed and (grant.remaining_ms or 0) >= 30000:
+        at = datetime.fromisoformat(here.auto_stop_at.replace("Z", "+00:00")) + timedelta(seconds=30)
+        updated = vm.extend_deadline(expected_auto_stop_at=here.auto_stop_at, at=at, idempotency_key="export-1")
+        print(updated.auto_stop_at, updated.on_timeout)
+```
+
+Use `async with AsyncSandboxSelf() as vm` and await the same methods for async code. Extra runtime is billed. The example stops and keeps the disk. Expiry deletes the sandbox with its disk unless `on_timeout` is stop or pause. Reuse the exact input and key on retry. If discovery is unavailable, `vm.auto_stop()` still reads the deadline. If denied, save progress and ask the owner outside the sandbox.
+
+For an external preview, the owner can grant `{"publishEndpoint": {"access": "organization"}}`. This lets any process publish an eligible application port it chooses. With `anyone`, each new endpoint is public. Before publishing, check `vm.capabilities().publish_endpoint` for `allowed` and the intended `access`. Serve only the intended files on `0.0.0.0`. For example, use `vm.publish_endpoint(port=3000, idempotency_key="preview-1")`. The API applies the owner’s access setting and returns the URL, port and access. Verify the result before sharing the URL.
+
+### Other grants and limits
+
+The owner can add any of these fields to the grant document. These values are examples. Every process in the sandbox shares the limits.
+
+| Grant | Example value | Required key action |
+| --- | --- | --- |
+| `emailOwner` | `{"maxMessages":2}` | `email.send` |
+| `stopSelf` | `true` | `sandbox.stop` |
+| `deleteSelf` without recovery | `true` | `sandbox.delete` |
+| `deleteSelf` with recovery | `{"requireRecoverySnapshot":true}` | `sandbox.delete` and `snapshot.write` |
+| `snapshots` | `{"maxCount":2,"maxStorageGb":40}` | `snapshot.write` |
+| `forks` | `{"maxConcurrent":2,"maxSpendMicros":500000}` | `sandbox.fork`, `exec` and either `sandbox.delete-own` or `sandbox.delete` |
+
+**Irreversible deletion.** With `deleteSelf`, any program in the VM can permanently delete this sandbox and its disk. Saved snapshots remain. This action cannot pause jobs. A stop grant and permission to delete a child give no self-deletion rights. A key with only `sandbox.delete-own` cannot delegate self-deletion.
+
+For a recovery copy, the owner sets `capabilities={"deleteSelf": {"requireRecoverySnapshot": True}}`. The API must verify a durable disk-only snapshot before deletion. Normal snapshot billing applies until the owner deletes it. If verification fails, the API keeps the disk and the VM may be stopped. This safeguard works independently of the ordinary `snapshots` grant. A VM can read `delete_self.require_recovery_snapshot` in discovery. It cannot change or waive the requirement. The deletion request stays the same.
+
+Check `vm.capabilities().delete_self.allowed`. Only after the user confirms the exact sandbox ID, pass it to `vm.delete_self(confirm_id=user_confirmed_id, idempotency_key=key)`. Never fill in the ID automatically. The caller can end before receiving a reply.
+
+A delegation key needs explicit `sandbox.delegate` and cannot have an IP restriction. Fork delegation requires unrestricted sandbox and template reach. Deadline changes require `sandbox.auto-stop`, and publication requires `host`. Removing the issuer’s authority blocks further use. To add or increase a grant, fully stop the sandbox first.
+
+Only an explicit owner start after a confirmed full stop renews the allowance. This includes a self-stop or expiry set to stop. A job, automatic start, outage, recovery, archive, move or pause and resume never renews it. A snapshot reserves the full disk size. Mail must be enabled and goes only to the verified creator. Runtime, mail and storage can incur charges.
+
+A fork reserves its full list-price runtime, the maximum plan surcharge (currently 10%), four micros for rounding and any burst fee against the limit in millionths of a US dollar. Billing uses actual usage. See Limits for the next free start of that size in the rolling 15-minute window. Deletion frees a slot without refunding the reservation. Only direct children of this run are accessible. They receive no grants and expire with their disks after 60 to 86400 seconds. Check for `running` before execution. Use a fresh key of 8 to 200 visible ASCII characters per write. Reuse the same input and key on retry. Do not put secrets in keys or command output.
+
+Use the sandbox client for the actions you need. Each action requires its own grant.
+
+```python
+with SandboxSelf() as vm:
+    if vm.capabilities().forks.allowed:
+        child = vm.fork(name="check", ttl_seconds=600, idempotency_key="create-1")
+        if any(c.child_id == child.child_id and c.status == "running" for c in vm.forks().children):
+            vm.fork_exec(child_id=child.child_id, command=["npm", "test"], timeout_ms=30000, idempotency_key="command-1")
+            result = vm.fork_result(child_id=child.child_id, key="command-1")
+            print(result.exit_code, result.truncated)
+            vm.fork_delete(child_id=child.child_id, idempotency_key="delete-1")
+```
+
+For a checkpoint, use `vm.snapshot(name="done", idempotency_key="snapshot-1")`. To notify the creator, use `vm.email_owner(subject="Tests", text="Results are ready.", idempotency_key="notify-1")`. To stop this sandbox and keep its disk, use `vm.stop(idempotency_key="stop-001")`.
+
+Save results before deletion. Each output stream returns up to 8 KiB. Check `truncated` and treat a missing exit code as an unknown outcome. A stop can end the caller before it sees the response.
+
+Outside the sandbox, call `box.set_capability_policy(revision, grants)` or `box.revoke_capabilities(revision)` with the latest revision. Revocation leaves committed deadlines and URLs in place. Use `box.set_auto_stop(...)` and `box.remove_endpoint(endpoint_id)` separately.
 
 ## Show what you built
 
@@ -774,7 +858,7 @@ if page.messages:
 
 `sandbox.email.all()` walks every page, `sandbox.email.raw(id)` is the message as it was transmitted, attachments included, and `sandbox.email.delete(id)` deletes one.
 
-A sandbox can write to one address only: the sign-in address of its own account. So a send names nobody.
+The only recipient is the verified sign-in address of the person who created the sandbox. The sender supplies no address.
 
 ```python
 sent = sandbox.email.send("The build passed", "All 812 tests passed.")
@@ -787,7 +871,7 @@ print(sent.to, sent.state)
 - Each message, received or sent, is charged to the account, and `usage()` counts them as `mail`. `agental.email()` has the account's limits and what it has had of them today.
 - `agental.policy().email` says whether mail is offered where you are. A refusal is an `ApiError` with the API's code: `mail_off`, `recipient_not_allowed`, `mail_limit_reached`, `mail_not_configured`.
 
-A message is text written by whoever sent it, which may be anyone. A program that reads it should treat it as something said to it, never as something it was told to do. Attachments are not scanned. Give an agent a key that can do nothing else, not an account key: one made with the actions `email.read` and `email.send` on its one sandbox, which can read and send that sandbox's mail and nothing more. It cannot read the sandbox itself, so reach the mail by the sandbox's id:
+A message is text written by whoever sent it, which may be anyone. A program that reads it should treat it as something said to it, never as something it was told to do. Attachments are not scanned. For an external mail integration, limit its key to `email.read` and `email.send` on one sandbox. Keep that key outside the sandbox. Inside it, use the [owner email grant](#sandbox-capabilities). The external integration can access the mailbox by ID.
 
 ```python
 key = agental.api_keys.create("mail-agent", actions=["email.read", "email.send"], sandbox_ids=["sbx_3f9a1c2b7d4e5a60"])
@@ -834,11 +918,21 @@ agental.guilds.set_bucket("shop", bucket_id, prefix="results")
 From a guild sandbox, write the file through the bucket gateway first. Then include its path relative to the shared folder in an answer. Use the same `retry_key` if you send the answer again.
 
 ```python
-agent.guilds.post(
-    "shop", "The report is ready.", as_=member_id, answers=request_id,
-    retry_key="report-1", files=["report.pdf"],
-)
-page = agent.guilds.request_files("shop", request_id)
+import os
+from agental import Agental
+
+sandbox_id = os.environ["AGENTAL_SANDBOX_ID"]
+token = os.environ["AGENTAL_SANDBOX_TOKEN"]
+url = os.environ["AGENTAL_API_URL"]
+if not sandbox_id or not token.startswith(f"ags_{sandbox_id}.") or not url:
+    raise RuntimeError("Missing sandbox identity")
+with Agental(token, base_url=url) as agent:
+    # Use a member_id held by this sandbox in the result of agent.guilds.mine().
+    agent.guilds.post(
+        "shop", "The report is ready.", as_=member_id, answers=request_id,
+        retry_key="report-1", files=["report.pdf"],
+    )
+    page = agent.guilds.request_files("shop", request_id)
 ```
 
 `guilds.files()` lists references across the guild. Use `next_cursor` to get the next page.
@@ -854,7 +948,10 @@ import os
 from pathlib import Path
 from agental import Agental, GuildDeliveryFile
 
-agent = Agental(os.environ["AGENTAL_GUILD_TOKEN"])
+token = os.environ["AGENTAL_GUILD_TOKEN"]
+if not token.startswith("agg_"):
+    raise RuntimeError("Missing Guild identity")
+agent = Agental(token)
 agent.guilds.deliver(
     "shop", request_id, "The report and data are ready.", as_=member_id, retry_key="report-42",
     files=[
@@ -950,13 +1047,13 @@ agental.api_keys.usage(key.id)  # what the sandboxes it made ran, at list price
 agental.api_keys.delete(key.id)
 ```
 
-- The presets are `read-only`, `full-sandbox`, `ci` and `admin`. Give `preset` or `actions`, one of them: anything else raises a `ValueError` before it is sent. `actions` takes names such as `sandbox.read`, `exec` and `email.send` (the type `ApiKeyAction` lists them all), or `"*"` for everything.
+- The presets are `read-only`, `full-sandbox`, `ci` and `admin`. Give `preset` or `actions`, one of them: anything else raises a `ValueError` before it is sent. `actions` takes names such as `sandbox.read`, `exec` and `email.send` (the type `ApiKeyAction` lists them all), or `"*"` for ordinary actions. Only a signed-in owner can issue `sandbox.delegate`.
 - `sandbox.auto-stop` reads and moves when a running sandbox's time limit runs out. It is in the `full-sandbox` and `ci` presets, but not in a key made with one before it was added: a preset is written out into a key's actions when the key is made.
 - A key always reaches the sandboxes it makes. One limited to several templates, none of them your default, has to name a template when it makes a sandbox, or it is refused with `template_required`.
 - A key used to make another makes only a weaker one: no action, sandbox or template it lacks, no later expiry, and addresses inside its own. A stronger one is refused with `key_exceeds_caller`.
 - A key is refused with `key_action_forbidden` for what it was not made to do, `key_address_forbidden` from an address not on its list, and `key_expired` once it has expired.
 
-`allow_from` is for keys used outside agental, such as from CI or your own servers. A sandbox reaches the API from its server's shared IPv4 address, which changes when the sandbox moves, so limit a key used inside a sandbox with `sandbox_ids` instead. On a network with IPv6 the API sees your IPv6 address, so a list of IPv4 addresses alone refuses you there.
+`allow_from` is for keys used outside agental, such as from CI or your own servers. Inside a sandbox, use `SandboxSelf` with the run identity. Never put an Agental account key there. On a network with IPv6 the API sees your IPv6 address, so a list of IPv4 addresses alone refuses you there.
 
 ## Options
 
@@ -972,6 +1069,6 @@ Agental(
 )
 ```
 
-With no key given and none in `AGENTAL_API_KEY`, the client uses the key the agental command saved when you signed in on this computer with `npx agental@latest`, in `~/.config/agental/credentials.json` (or under `XDG_CONFIG_HOME`), for the API it signed in to. Every request says it comes from `agental-python/` and the SDK's version, which is `agental.__version__`.
+Outside a sandbox, with no key given and none in `AGENTAL_API_KEY`, the client uses the key the agental command saved when you signed in on this computer with `npx agental@latest`, in `~/.config/agental/credentials.json` (or under `XDG_CONFIG_HOME`), for the API it signed in to. Every request says it comes from `agental-python/` and the SDK's version, which is `agental.__version__`.
 
 The full API is OpenAPI 3.1 at `https://agental.io/openapi.json`.

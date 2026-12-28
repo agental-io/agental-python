@@ -776,7 +776,7 @@ def route(id: str, port: int, **changes: Any) -> dict[str, Any]:
         "title": f"port-{port}",
         "public": True,
         "hidden": False,
-        "proxyPath": f"/v1/host-routes/{id}/proxy",
+        "proxyPath": f"/v1/endpoints/{id}/proxy",
         "registered": True,
         "listening": True,
         "proxy": "available",
@@ -785,7 +785,7 @@ def route(id: str, port: int, **changes: Any) -> dict[str, Any]:
     }
 
 
-def test_a_sandboxs_sites_are_its_public_routes_not_taken_away_added_from_a_port_and_removed_by_their_id() -> None:
+def test_a_sandboxs_endpoints_are_its_public_routes_not_taken_away_added_from_a_port_and_removed_by_their_id() -> None:
     agental, script = scripted(
         answer(200, sandbox()),
         answer(200, {"routes": [route("rte_1", 3000), route("rte_2", 4000, public=False, url=None), route("rte_3", 5000, hidden=True, url=None)]}),
@@ -796,26 +796,85 @@ def test_a_sandboxs_sites_are_its_public_routes_not_taken_away_added_from_a_port
         answer(200, {"routes": [route("rte_2", 4000, public=False, url=None)]}),
     )
     box = agental.sandboxes.get(ID)
-    assert [site.id for site in box.sites()] == ["rte_1"]
+    assert [endpoint.id for endpoint in box.endpoints()] == ["rte_1"]
     assert (script.sent[1].method, script.sent[1].url.path) == ("GET", f"/v1/sandboxes/{ID}/host")
 
-    assert box.add_site(8080).url == "https://rte_4.agental.site"
+    assert box.add_endpoint(8080).url == "https://rte_4.agental.site"
     assert script.sent[2].url.path == f"/v1/sandboxes/{ID}/host"
     assert script.body(2) == {"port": 8080, "title": "port-8080", "public": True}
-    box.add_site(9000, title="Preview")
+    box.add_endpoint(9000, title="Preview")
     assert script.body(3) == {"port": 9000, "title": "Preview", "public": True}
 
-    assert box.remove_site("rte_1").hidden is True
-    assert (script.sent[5].method, script.sent[5].url.path) == ("POST", "/v1/host-routes/rte_1/hide")
+    assert box.remove_endpoint("rte_1").hidden is True
+    assert (script.sent[5].method, script.sent[5].url.path) == ("POST", "/v1/endpoints/rte_1/hide")
 
-    # An id that is not one of its sites, as a port reached only through the API, is refused and nothing is hidden.
+    # An id that is not one of its endpoints, as a port reached only through the API, is refused and nothing is hidden.
     with pytest.raises(ApiError) as refused:
-        box.remove_site("rte_2")
+        box.remove_endpoint("rte_2")
     assert refused.value.code == "not_found"
     assert len(script.sent) == 7
 
 
-def test_a_site_is_made_private_when_added_or_later_only_for_a_site_of_this_sandbox_by_its_access() -> None:
+def test_the_site_methods_still_work_each_as_the_endpoint_method_it_was_renamed_to() -> None:
+    one = route("rte_1", 3000)
+    listed = {"routes": [one]}
+    report = {
+        "siteId": "rte_1",
+        "enabled": True,
+        "organizationEnabled": True,
+        "range": "24h",
+        "visits": 0,
+        "pageViews": 0,
+        "requests": 0,
+        "errors": 0,
+        "visitsChangePercent": None,
+        "listsFrom": "2026-11-23",
+        "series": [],
+        "pages": [],
+        "sources": [],
+        "countries": [],
+        "devices": [],
+        "browsers": [],
+    }
+    agental, script = scripted(
+        answer(200, sandbox()),
+        answer(200, listed),
+        answer(201, one),
+        answer(200, listed),
+        answer(200, one),
+        answer(200, listed),
+        answer(200, one),
+        answer(200, listed),
+        answer(200, report),
+        answer(200, listed),
+        answer(200, {**report, "enabled": False}),
+        answer(200, {"enabled": True, "noticeRequired": False, "keptDays": 7}),
+        answer(200, {"enabled": True, "noticeRequired": False, "keptDays": 7}),
+    )
+    box = agental.sandboxes.get(ID)
+    assert [site.id for site in box.sites()] == ["rte_1"]
+    box.add_site(3000)
+    box.set_site_access("rte_1", "organization")
+    box.remove_site("rte_1")
+    assert box.site_analytics("rte_1", range="24h").site_id == "rte_1"
+    assert box.set_site_analytics("rte_1", False).enabled is False
+    assert agental.organization_site_analytics().kept_days == 7
+    agental.set_organization_site_analytics(True, informed=True)
+    assert [(sent.method, sent.url.path) for sent in script.sent[4:]] == [
+        ("PUT", "/v1/endpoints/rte_1/access"),
+        ("GET", f"/v1/sandboxes/{ID}/host"),
+        ("POST", "/v1/endpoints/rte_1/hide"),
+        ("GET", f"/v1/sandboxes/{ID}/host"),
+        ("GET", "/v1/endpoints/rte_1/analytics"),
+        ("GET", f"/v1/sandboxes/{ID}/host"),
+        ("PUT", "/v1/endpoints/rte_1/analytics"),
+        ("GET", "/v1/endpoint-analytics"),
+        ("PUT", "/v1/endpoint-analytics"),
+    ]
+    assert models.SiteAnalytics is models.EndpointAnalytics
+
+
+def test_an_endpoint_is_made_private_when_added_or_later_only_for_an_endpoint_of_this_sandbox_by_its_access() -> None:
     routes = {"routes": [route("rte_1", 3000), route("rte_2", 4000, public=False, url=None)]}
     agental, script = scripted(
         answer(200, sandbox()),
@@ -825,19 +884,19 @@ def test_a_site_is_made_private_when_added_or_later_only_for_a_site_of_this_sand
         answer(200, routes),
     )
     box = agental.sandboxes.get(ID)
-    assert box.add_site(5173, access="organization").access == "organization"
+    assert box.add_endpoint(5173, access="organization").access == "organization"
     assert script.body(1) == {"port": 5173, "title": "port-5173", "public": True, "access": "organization"}
-    assert box.set_site_access("rte_1", "organization").access == "organization"
-    assert (script.sent[3].method, script.sent[3].url.path) == ("PUT", "/v1/host-routes/rte_1/access")
+    assert box.set_endpoint_access("rte_1", "organization").access == "organization"
+    assert (script.sent[3].method, script.sent[3].url.path) == ("PUT", "/v1/endpoints/rte_1/access")
     assert script.body(3) == {"access": "organization"}
     count = len(script.sent) + 1
     with pytest.raises(ApiError) as refused:
-        box.set_site_access("rte_2", "anyone")
+        box.set_endpoint_access("rte_2", "anyone")
     assert refused.value.code == "not_found"
     assert len(script.sent) == count
 
 
-def test_a_sites_analytics_are_read_and_switched_only_for_a_site_of_this_sandbox_and_informed_is_sent_only_when_given() -> None:
+def test_an_endpoints_analytics_are_read_and_switched_only_for_an_endpoint_of_this_sandbox_and_informed_is_sent_only_when_given() -> None:
     routes = {"routes": [route("rte_1", 3000), route("rte_2", 4000, public=False, url=None)]}
     count = {"name": "/", "count": 5}
     report = {
@@ -884,7 +943,7 @@ def test_a_sites_analytics_are_read_and_switched_only_for_a_site_of_this_sandbox
         answer(200, report),
     )
     box = agental.sandboxes.get(ID)
-    read = box.site_analytics("rte_1", range="24h")
+    read = box.endpoint_analytics("rte_1", range="24h")
     assert (read.visits, read.page_views, read.pages[0].name, read.series[0].views, read.visits_change_percent) == (5, 10, "/", 10, None)
     assert read.traffic is not None
     assert (read.requests, read.traffic.requests, read.traffic.series[0].requests) == (20, 21, 21)
@@ -892,31 +951,47 @@ def test_a_sites_analytics_are_read_and_switched_only_for_a_site_of_this_sandbox
     assert read.visitors_from == "2026-11-23T00:00:00.000Z"
     assert (read.traffic.from_, read.traffic.to, read.traffic.partial) == (traffic["from"], traffic["to"], True)
     assert (read.traffic.by_status["101"], read.traffic.web_socket_connections, read.traffic.average_response_ms) == (1, 1, 12.5)
-    assert (script.sent[2].method, script.sent[2].url.path, script.sent[2].url.params["range"]) == ("GET", "/v1/host-routes/rte_1/analytics", "24h")
-    disabled = box.set_site_analytics("rte_1", False)
+    assert (script.sent[2].method, script.sent[2].url.path, script.sent[2].url.params["range"]) == ("GET", "/v1/endpoints/rte_1/analytics", "24h")
+    disabled = box.set_endpoint_analytics("rte_1", False)
     assert disabled.enabled is False and disabled.traffic is None
-    assert (script.sent[4].method, script.sent[4].url.path) == ("PUT", "/v1/host-routes/rte_1/analytics")
+    assert (script.sent[4].method, script.sent[4].url.path) == ("PUT", "/v1/endpoints/rte_1/analytics")
     assert script.body(4) == {"enabled": False}
 
-    for refused_call in (lambda: box.site_analytics("rte_2"), lambda: box.set_site_analytics("rte_2", True)):
+    for refused_call in (lambda: box.endpoint_analytics("rte_2"), lambda: box.set_endpoint_analytics("rte_2", True)):
         with pytest.raises(ApiError) as refused:
             refused_call()
         assert refused.value.code == "not_found"
     assert len(script.sent) == 7
 
-    assert agental.organization_site_analytics().kept_days == 7
-    assert (script.sent[7].method, script.sent[7].url.path) == ("GET", "/v1/site-analytics")
-    agental.set_organization_site_analytics(True)
+    assert agental.organization_endpoint_analytics().kept_days == 7
+    assert (script.sent[7].method, script.sent[7].url.path) == ("GET", "/v1/endpoint-analytics")
+    agental.set_organization_endpoint_analytics(True)
     assert script.body(8) == {"enabled": True}
-    agental.set_organization_site_analytics(True, informed=True)
+    agental.set_organization_endpoint_analytics(True, informed=True)
     assert script.body(9) == {"enabled": True, "informed": True}
-    legacy = box.site_analytics("rte_1", range="24h")
+    legacy = box.endpoint_analytics("rte_1", range="24h")
     assert legacy.enabled and legacy.traffic is None and legacy.requests == 20
     assert legacy.visitors_from is None
 
 
 def stop_of(**changes: Any) -> dict[str, Any]:
     return {"sandboxId": ID, "status": "running", "autoStopAt": "2026-10-13T02:00:00.000Z", "secondsLeft": 7200, "ttlSeconds": 7200, "setBy": "ttl", **changes}
+
+
+def test_a_temporary_child_has_a_fixed_deletion_time_even_while_stopped() -> None:
+    expiry = "2026-10-13T02:00:00.000Z"
+    agental, _ = scripted(
+        answer(200, sandbox(status="stopped", capabilityExpiresAt=expiry)),
+        answer(200, stop_of(status="stopped", autoStopAt=None, secondsLeft=None, setBy=None, capabilityExpiresAt=expiry)),
+        answer(200, sandbox()), answer(200, stop_of()),
+    )
+    child = agental.sandboxes.get(ID)
+    assert child.info.capability_expires_at == expiry
+    held = child.auto_stop()
+    assert held.auto_stop_at is None and held.capability_expires_at == expiry
+    assert child.info.capability_expires_at == expiry
+    other = agental.sandboxes.get(ID)
+    assert other.info.capability_expires_at is None and other.auto_stop().capability_expires_at is None
 
 
 def test_a_sandbox_is_made_with_a_time_limit_and_the_stop_of_its_run_is_read_and_moved_to_a_time_or_by_seconds_from_now() -> None:
@@ -2003,21 +2078,32 @@ def test_a_picture_is_asked_for_as_the_options_say_the_clipboard_is_read_and_wri
     assert len(script.sent) == 9
 
 
-def test_a_client_with_no_key_says_where_one_comes_from(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.fixture
+def external_controller(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Only these controller tests run outside the job VM's identity context."""
+    monkeypatch.delenv("AGENTAL_SANDBOX_ID", raising=False)
+    monkeypatch.delenv("AGENTAL_SANDBOX_TOKEN", raising=False)
     monkeypatch.delenv("AGENTAL_API_KEY", raising=False)
     monkeypatch.delenv("AGENTAL_API_URL", raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+
+
+def test_external_ci_controller_requires_a_key_and_uses_the_job_key(monkeypatch: pytest.MonkeyPatch, external_controller: None) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("AGENTAL_API_URL", "https://api.test")
     with pytest.raises(AgentalError, match="AGENTAL_API_KEY.*npx agental@latest"):
         Agental()
     monkeypatch.setenv("AGENTAL_API_KEY", "key_from_env")
-    with Agental() as agental:
-        assert agental.sandboxes is not None
+    script = Script(answer(200, {"sandboxes": []}))
+    with httpx.Client(transport=httpx.MockTransport(script)) as http, Agental(http_client=http) as agental:
+        assert agental.sandboxes.list() == []
+    assert script.sent[0].url.host == "api.test"
+    assert script.sent[0].headers["authorization"] == "Bearer key_from_env"
 
 
-def test_with_no_key_given_a_client_uses_the_agental_commands_sign_in_for_that_api_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.delenv("AGENTAL_API_KEY", raising=False)
-    monkeypatch.delenv("AGENTAL_API_URL", raising=False)
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+def test_with_no_key_given_a_client_uses_the_agental_commands_sign_in_for_that_api_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, external_controller: None
+) -> None:
     (tmp_path / "agental").mkdir()
     (tmp_path / "agental" / "credentials.json").write_text(json.dumps({"apiUrl": "http://127.0.0.1:8742", "apiKey": "ag_signed_in_here"}))
     from agental import _core
@@ -2031,6 +2117,49 @@ def test_with_no_key_given_a_client_uses_the_agental_commands_sign_in_for_that_a
     monkeypatch.setenv("AGENTAL_API_URL", "https://other.example")
     with pytest.raises(AgentalError, match="No API key"):
         Agental()
+
+
+@pytest.mark.parametrize("sandbox_id,token", [(ID, ""), ("", f"ags_{ID}.1.synthetic"), (ID, f"ags_{ID}.1.synthetic")])
+def test_ci_jobs_with_either_guest_marker_cannot_use_an_implicit_key_or_saved_sign_in(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sandbox_id: str, token: str
+) -> None:
+    from agental import SandboxSelf
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("AGENTAL_SANDBOX_ID", sandbox_id)
+    monkeypatch.setenv("AGENTAL_SANDBOX_TOKEN", token)
+    monkeypatch.setenv("AGENTAL_API_URL", "https://api.test")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    (tmp_path / "agental").mkdir()
+    (tmp_path / "agental" / "credentials.json").write_text(json.dumps({"apiUrl": "https://api.test", "apiKey": "ag_saved"}))
+    monkeypatch.setenv("AGENTAL_API_KEY", "ag_job")
+    for client in (Agental, AsyncAgental):
+        with pytest.raises(AgentalError, match="SandboxSelf"):
+            client()
+    monkeypatch.delenv("AGENTAL_API_KEY")
+    for client in (Agental, AsyncAgental):
+        with pytest.raises(AgentalError, match="SandboxSelf"):
+            client()
+    if not sandbox_id or not token:
+        with pytest.raises(AgentalError, match="AGENTAL_SANDBOX_TOKEN"):
+            SandboxSelf()
+
+
+def test_guest_guild_uses_the_run_token_and_does_not_switch_identities_on_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    token = f"ags_{ID}.1.synthetic"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("AGENTAL_SANDBOX_ID", ID)
+    monkeypatch.setenv("AGENTAL_SANDBOX_TOKEN", token)
+    monkeypatch.setenv("AGENTAL_API_URL", "https://api.test")
+    monkeypatch.setenv("AGENTAL_API_KEY", "ag_job")
+    monkeypatch.setenv("AGENTAL_GUILD_TOKEN", "agg_outside.synthetic")
+    script = Script(answer(200, {"guilds": []}), refusal(401, "unauthorized"))
+    with httpx.Client(transport=httpx.MockTransport(script)) as http, Agental(token, http_client=http) as agent:
+        assert agent.guilds.mine() == []
+        with pytest.raises(ApiError, match="unauthorized"):
+            agent.guilds.mine()
+    assert len(script.sent) == 2
+    assert all(str(r.url) == "https://api.test/v1/guilds/mine" and r.headers["authorization"] == f"Bearer {token}" for r in script.sent)
 
 
 def test_a_role_is_served_by_claude_haiku_in_one_call_and_its_runner_taken_away_in_another() -> None:
@@ -3312,14 +3441,14 @@ def test_a_stuck_sandbox_is_recovered_by_one_call_with_the_burst_fee_it_may_pay_
 
 def test_who_the_key_belongs_to_and_the_accounts_port_addresses_listed_and_hidden() -> None:
     me = {"id": "usr_1", "name": "Ian", "email": "ian@example.com", "role": "owner", "activeOrganizationId": "org_1", "closed": None}
-    route = {"id": "hr_1", "sandboxId": ID, "port": 3000, "title": "port-3000", "public": True, "hidden": False, "proxyPath": "/v1/host-routes/hr_1/proxy", "registered": True, "listening": True, "proxy": "https://x.agental.site", "url": "https://x.agental.site"}
+    route = {"id": "hr_1", "sandboxId": ID, "port": 3000, "title": "port-3000", "public": True, "hidden": False, "proxyPath": "/v1/endpoints/hr_1/proxy", "registered": True, "listening": True, "proxy": "https://x.agental.site", "url": "https://x.agental.site"}
     agental, script = scripted(answer(200, me), answer(200, {"routes": [route]}), answer(200, {**route, "hidden": True}))
     assert agental.me().email == "ian@example.com"
     assert script.sent[0].url.path == "/v1/me"
     assert [one.id for one in agental.host_routes()] == ["hr_1"]
-    assert script.sent[1].url.path == "/v1/host-routes"
+    assert script.sent[1].url.path == "/v1/endpoints"
     assert agental.hide_host_route("hr_1").hidden is True
-    assert (script.sent[2].method, script.sent[2].url.path) == ("POST", "/v1/host-routes/hr_1/hide")
+    assert (script.sent[2].method, script.sent[2].url.path) == ("POST", "/v1/endpoints/hr_1/hide")
 
 
 def test_data_retention_is_read_and_set_to_a_period_or_until_the_sandbox_is_deleted() -> None:
@@ -3857,12 +3986,13 @@ def test_a_job_is_previewed_by_a_filter_made_from_the_preview_once_and_waited_on
     counts = {"pending": 0, "acting": 0, "accepted": 0, "done": 2, "skipped": 0, "failed": 0, "uncertain": 0}
     job = {"id": "sjb_1", "action": "stop", "options": {}, "state": "running", "total": 2, "counts": counts, "problems": []}
     agental, script = scripted(
-        answer(201, {"id": "sjp_1", "action": "stop", "count": 2}),
+        answer(201, {"id": "sjp_1", "action": "stop", "count": 2, "capabilityForkCount": 1}),
         answer(202, job),
         answer(200, {**job, "state": "done"}),
     )
     preview = agental.bulk_actions.preview("stop", filter={"status": "running", "tag": "ci"}, options={"keepMemory": True})
     assert script.body(0) == {"action": "stop", "options": {"keepMemory": True}, "select": {"filter": {"status": "running", "tag": "ci"}}}
+    assert preview["capabilityForkCount"] == 1
     made = agental.bulk_actions.create(preview_id=preview["id"], idempotency_key="nightly-stop-1")
     assert script.sent[1].headers["Idempotency-Key"] == "nightly-stop-1"
     assert script.body(1) == {"previewId": "sjp_1"}
@@ -4423,3 +4553,282 @@ def test_the_audit_log_is_read_a_page_at_a_time_every_entry_by_entries_and_expor
     assert dict(script.sent[2].url.params) == {"since": "2026-12-01T00:00:00Z", "cursor": "aud_1", "limit": "500"}
     assert agental.audit_log.export("csv") == "id,createdAt\n"
     assert (script.sent[3].url.path, dict(script.sent[3].url.params)) == ("/v1/audit-log/export", {"format": "csv"})
+
+
+def test_capability_presets_need_explicit_adoption_and_revocation_uses_the_current_revision() -> None:
+    support = {"sandboxCapabilities": True}
+    grants: models.CapabilityGrants = {
+        "extendDeadline": {"maxExtraSeconds": 30}, "publishEndpoint": {"access": "organization"},
+        "emailOwner": {"maxMessages": 2}, "stopSelf": True, "deleteSelf": {"requireRecoverySnapshot": True}, "snapshots": {"maxCount": 2, "maxStorageGb": 40},
+        "forks": {"maxConcurrent": 2, "maxSpendMicros": 500000},
+    }
+    preset = {"size": "small", "capabilities": grants, "capabilityRevision": 7}
+    policy = {"mode": "managed", "revision": 1, "capabilities": grants}
+    agental, script = scripted(
+        answer(200, template()), answer(200, support), answer(200, preset), answer(200, preset),
+        answer(201, sandbox()), answer(200, support), answer(201, sandbox()), answer(200, support), answer(201, sandbox()),
+        answer(200, policy), answer(200, policy), answer(200, {**policy, "revision": 2, "capabilities": {}}),
+        answer(200, {"mode": "managed", "publishEndpoint": {"allowed": False, "access": None, "reason": "not_granted"}}), refusal(409, "stale_revision"),
+    )
+    t = agental.templates.get("tpl_0000000000000002")
+    saved = t.set_start("small", capabilities=grants)
+    assert (saved.capability_revision, saved.capabilities) == (7, grants)
+    t.set_start("small")
+    assert script.body(2) == {"size": "small", "capabilities": grants}
+    assert script.body(3) == {"size": "small"}
+    agental.sandboxes.create("old", template=t)
+    agental.sandboxes.create("none", template=t, capabilities={})
+    box = agental.sandboxes.create("preset", template=t, capabilities={"useTemplateRevision": 7})
+    assert script.body(4) == {"name": "old", "templateId": t.id}
+    assert script.body(6) == {"name": "none", "templateId": t.id, "capabilities": {}}
+    assert script.body(8) == {"name": "preset", "templateId": t.id, "capabilities": {"useTemplateRevision": 7}}
+    box.set_capability_policy(0, grants)
+    assert box.revoke_capabilities(box.capability_policy().revision).capabilities == {}
+    revoked = box.capabilities()
+    assert revoked.mode == "managed"
+    assert revoked.publish_endpoint.access is None and not revoked.publish_endpoint.allowed
+    assert revoked.publish_endpoint.reason == "not_granted"
+    with pytest.raises(ApiError):
+        box.revoke_capabilities(1)
+    assert script.body(9) == {"revision": 0, "capabilities": grants}
+    assert script.body(11) == {"revision": 1, "capabilities": {}}
+    assert script.sent[11].url.path == f"/v1/sandboxes/{ID}/capability-policy"
+    assert script.sent[12].url.path == f"/v1/sandboxes/{ID}/capabilities"
+
+
+def test_old_and_disabled_apis_receive_no_capability_writes_and_keys_cannot_issue_delegation() -> None:
+    agental, script = scripted(answer(200, {}), answer(200, template()), answer(200, {"sandboxCapabilities": False}))
+    with pytest.raises(AgentalError, match="unavailable"):
+        agental.sandboxes.create(capabilities={})
+    t = agental.templates.get("tpl_0000000000000002")
+    with pytest.raises(AgentalError, match="unavailable"):
+        t.set_start("small", capabilities={})
+    with pytest.raises(AgentalError, match="signed-in"):
+        agental.api_keys.create("nested", actions=["*", "sandbox.delegate"])
+    assert [r.method for r in script.sent] == ["GET", "GET", "GET"]
+
+
+def test_sandbox_self_only_uses_the_run_token_and_refuses_an_unrecognized_deadline_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agental import AsyncSandboxSelf, SandboxSelf
+
+    token = f"ags_{ID}.1.synthetic"
+    monkeypatch.setenv("AGENTAL_SANDBOX_ID", ID)
+    monkeypatch.setenv("AGENTAL_API_URL", "https://api.test/")
+    monkeypatch.setenv("AGENTAL_API_KEY", "ag_account")
+    with pytest.raises(AgentalError, match="SandboxSelf"):
+        Agental()
+    with Agental(api_key="ag_explicit_external_integration"):
+        pass
+    for invalid in ("", "ag_account", "ags_other.1.synthetic"):
+        monkeypatch.setenv("AGENTAL_SANDBOX_TOKEN", invalid)
+        with pytest.raises(AgentalError, match="AGENTAL_SANDBOX_TOKEN"):
+            SandboxSelf()
+    monkeypatch.setenv("AGENTAL_SANDBOX_TOKEN", token)
+    expected = "2026-12-01T10:01:00Z"
+    target = "2026-12-01T10:01:30Z"
+    discovery = {
+        "mode": "managed", "autoStopAt": expected, "onTimeout": "stop",
+        "extendDeadline": {"allowed": True, "spentMs": 1000, "remainingMs": 30000},
+        "publishEndpoint": {"access": "organization", "allowed": True, "reason": None},
+    }
+    script = Script(
+        answer(200, discovery), answer(200, {"sandboxCapabilities": True}), answer(200, discovery),
+        httpx.ConnectError("lost"), answer(200, {"autoStopAt": target}),
+        answer(201, {"url": "https://preview.test", "port": 3000, "access": "organization"}),
+        answer(200, {"sandboxCapabilities": True}), answer(200, {"mode": "unknown"}),
+        answer(200, {}), refusal(403, "denied"), answer(200, {"autoStopAt": expected}),
+    )
+    with httpx.Client(auth=("user", "secret")) as signed_in, pytest.raises(AgentalError, match="without its own authentication"):
+        SandboxSelf(http_client=signed_in)
+    with httpx.Client(transport=httpx.MockTransport(script)) as client, SandboxSelf(http_client=client, retry_delay=0) as vm:
+        assert token not in repr(vars(vm))
+        here = vm.capabilities()
+        assert here.extend_deadline.spent_ms == 1000
+        assert (here.auto_stop_at, here.extend_deadline.remaining_ms, here.publish_endpoint.access) == (expected, 30000, "organization")
+        assert vm.extend_deadline(expected_auto_stop_at=expected, at=target, idempotency_key="deadline-1").auto_stop_at == target
+        with pytest.raises(TypeError, match="access"):
+            vm.publish_endpoint(port=3000, access="anyone", idempotency_key="preview-1")
+        assert vm.publish_endpoint(port=3000, idempotency_key="preview-1").access == "organization"
+        with pytest.raises(AgentalError, match="managed policy"):
+            vm.extend_deadline(expected_auto_stop_at=expected, in_seconds=90, idempotency_key="deadline-2")
+        with pytest.raises(AgentalError, match="unavailable"):
+            vm.extend_deadline(expected_auto_stop_at=expected, in_seconds=90, idempotency_key="deadline-3")
+        with pytest.raises(ApiError):
+            vm.publish_endpoint(port=3000, idempotency_key="preview-2")
+        assert vm.auto_stop().auto_stop_at == expected
+        assert script.sent[-1].url.path == f"/v1/sandboxes/{ID}/auto-stop"
+    assert all(r.headers["authorization"] == f"Bearer {token}" for r in script.sent)
+    assert [r.headers["idempotency-key"] for r in script.sent if r.method != "GET"] == ["deadline-1", "deadline-1", "preview-1", "preview-2"]
+    for i in (3, 4):
+        assert script.sent[i].url.path == f"/v1/sandboxes/{ID}/auto-stop"
+        assert script.body(i) == {"expectedAutoStopAt": expected, "at": target}
+    assert script.sent[5].url.path == f"/v1/sandboxes/{ID}/capabilities/publish-endpoint"
+    assert script.body(5) == {"port": 3000}
+
+    async def run() -> None:
+        replies = Script(answer(200, discovery), answer(200, {"sandboxCapabilities": True}), answer(200, discovery), answer(200, {"autoStopAt": target}))
+        async with httpx.AsyncClient(transport=httpx.MockTransport(replies)) as http, AsyncSandboxSelf(http_client=http) as vm:
+            assert (await vm.capabilities()).on_timeout == "stop"
+            result = await vm.extend_deadline(expected_auto_stop_at=expected, in_seconds=90, idempotency_key="deadline-4")
+            assert result.auto_stop_at == target
+        assert replies.body(3) == {"expectedAutoStopAt": expected, "inSeconds": 90}
+
+    asyncio.run(run())
+
+
+def test_managed_create_replays_the_same_key_and_omitted_name_when_enrollment_closes() -> None:
+    """TECH-CREATE-1 applies after enrollment closes. Missing support must still block the request."""
+    disabled = {"sandboxCapabilities": False}
+    agental, script = scripted(
+        answer(200, {"sandboxCapabilities": True}), answer(201, sandbox()),
+        answer(200, disabled), answer(200, sandbox()), answer(200, disabled), refusal(503, "capabilities_disabled"),
+        answer(200, disabled), answer(200, {}),
+    )
+    made = agental.sandboxes.create(capabilities={}, idempotency_key="create-01")
+    assert agental.sandboxes.create(capabilities={}, idempotency_key="create-01").id == made.id
+    with pytest.raises(ApiError) as denied:
+        agental.sandboxes.create(capabilities={}, idempotency_key="create-02")
+    assert denied.value.code == "capabilities_disabled"
+    with pytest.raises(AgentalError, match="unavailable"):
+        agental.sandboxes.create(capabilities={})
+    with pytest.raises(AgentalError, match="unavailable"):
+        agental.sandboxes.create(capabilities={}, idempotency_key="create-01")
+    requests = [r for r in script.sent if r.method == "POST"]
+    assert [r.headers["Idempotency-Key"] for r in requests] == ["create-01", "create-01", "create-02"]
+    assert all(json.loads(r.content) == {"capabilities": {}} for r in requests)
+
+
+def test_sandbox_actions_use_the_same_run_token_and_stable_fork_and_execution_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agental import AsyncSandboxSelf, SandboxSelf
+
+    token = f"ags_{ID}.2.synthetic"
+    monkeypatch.setenv("AGENTAL_SANDBOX_ID", ID)
+    monkeypatch.setenv("AGENTAL_API_URL", "https://api.test/")
+    monkeypatch.setenv("AGENTAL_SANDBOX_TOKEN", token)
+    monkeypatch.setenv("AGENTAL_API_KEY", "ag_account")
+    child = "sbx_child"
+    key = "task-1+a&b"
+    result = {"exitCode": None, "stdout": "partial", "stderr": "", "truncated": True}
+    discovery = {
+        "emailOwner": {"allowed": True, "reason": None, "maxMessages": 2, "usedMessages": 1},
+        "stopSelf": {"granted": True, "allowed": True, "reason": None},
+        "snapshots": {"allowed": True, "reason": None, "maxCount": 2, "usedCount": 1, "maxStorageGb": 40, "usedStorageGb": 10},
+        "forks": {"allowed": True, "reason": None, "maxConcurrent": 2, "maxSpendMicros": 500000, "active": 0, "reservedMicros": 0},
+    }
+    script = Script(
+        answer(200, discovery), answer(200, {"sent": True}), answer(200, {"snapshotId": "snap_one"}),
+        httpx.ConnectError("lost"), answer(200, {"childId": child}), answer(200, {"children": [{"childId": child, "status": "running"}]}),
+        answer(200, result), answer(200, result), refusal(403, "denied"), answer(200, {"deleted": True}), answer(200, {"stopped": True}),
+    )
+    with httpx.Client(transport=httpx.MockTransport(script)) as client, SandboxSelf(http_client=client, retry_delay=0) as vm:
+        here = vm.capabilities()
+        assert (here.email_owner.used_messages, here.snapshots.used_storage_gb, here.forks.max_spend_micros, here.stop_self.granted) == (1, 10, 500000, True)
+        with pytest.raises(TypeError, match="to"):
+            vm.email_owner(subject="Done", text="Ready", to="other@example.test", idempotency_key="notify-1")
+        with pytest.raises(ValueError, match="child_id"):
+            vm.fork_result(child_id="..", key=key)
+        with pytest.raises(ValueError, match="idempotency_key"):
+            vm.stop(idempotency_key="")
+        with pytest.raises(ValueError, match="command"):
+            vm.fork_exec(child_id=child, command="pwd", idempotency_key=key)
+        assert len(script.sent) == 1
+        assert vm.email_owner(subject="Done", text="Ready", idempotency_key="notify-1").sent
+        assert vm.snapshot(name="checkpoint", idempotency_key="snapshot-1").snapshot_id == "snap_one"
+        assert vm.fork(name="test", ttl_seconds=600, idempotency_key="create-1").child_id == child
+        assert vm.forks().children[0].child_id == child
+        command = ["printf", "%s", "--help"]
+        ran = vm.fork_exec(child_id=child, command=command, timeout_ms=1000, idempotency_key=key)
+        assert ran.exit_code is None and ran.truncated and ran.stdout == "partial"
+        assert vm.fork_result(child_id=child, key=key) == ran
+        with pytest.raises(ApiError):
+            vm.fork_result(child_id="sbx_other", key=key)
+        assert vm.fork_delete(child_id=child, idempotency_key="delete-1").deleted
+        assert vm.stop(idempotency_key="stop-001").stopped
+    base = f"/v1/sandboxes/{ID}/capabilities"
+    assert all(r.headers["authorization"] == f"Bearer {token}" for r in script.sent)
+    assert [(r.url.path, dict(r.url.params)) for r in script.sent if r.method == "GET"] == [
+        (base, {}), (f"{base}/forks", {}), (f"{base}/forks/{child}/result", {"key": key}), (f"{base}/forks/sbx_other/result", {"key": key}),
+    ]
+    assert [(r.url.path, r.headers["idempotency-key"], json.loads(r.content)) for r in script.sent if r.method == "POST"] == [
+        (f"{base}/email-owner", "notify-1", {"subject": "Done", "text": "Ready"}),
+        (f"{base}/snapshots", "snapshot-1", {"name": "checkpoint"}),
+        (f"{base}/forks", "create-1", {"name": "test", "ttlSeconds": 600}),
+        (f"{base}/forks", "create-1", {"name": "test", "ttlSeconds": 600}),
+        (f"{base}/forks/{child}/exec", key, {"command": command, "timeoutMs": 1000}),
+        (f"{base}/forks/{child}/delete", "delete-1", {}), (f"{base}/stop", "stop-001", {}),
+    ]
+
+    async def run() -> None:
+        replies = Script(answer(200, {"childId": child}), answer(200, result), answer(200, {"deleted": True}))
+        async with httpx.AsyncClient(transport=httpx.MockTransport(replies)) as http, AsyncSandboxSelf(http_client=http) as vm:
+            made = await vm.fork(name="test", ttl_seconds=600, idempotency_key="create-2")
+            assert (await vm.fork_exec(child_id=made.child_id, command=command, idempotency_key=key)).truncated
+            assert (await vm.fork_delete(child_id=made.child_id, idempotency_key="delete-2")).deleted
+        assert replies.body(1) == {"command": command}
+
+    asyncio.run(run())
+
+
+def test_delete_self_requires_exact_confirmation_and_its_own_grant(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agental import AsyncSandboxSelf, DeleteSelfCapability, SandboxSelf
+
+    token = f"ags_{ID}.2.synthetic"
+    monkeypatch.setenv("AGENTAL_SANDBOX_ID", ID)
+    monkeypatch.setenv("AGENTAL_API_URL", "https://api.test/")
+    monkeypatch.setenv("AGENTAL_SANDBOX_TOKEN", token)
+    monkeypatch.setenv("AGENTAL_API_KEY", "ag_account")
+    stop = {"granted": True, "allowed": True, "reason": None}
+    denied = {"granted": False, "allowed": False, "reason": "not_granted", "requireRecoverySnapshot": False}
+    blocked = {"granted": True, "allowed": False, "reason": "in_use_by_jobs", "requireRecoverySnapshot": True}
+    script = Script(
+        answer(200, {"stopSelf": stop, "deleteSelf": denied}), refusal(403, "not_granted"),
+        answer(200, {"deleteSelf": blocked}), refusal(409, "in_use_by_jobs"),
+        httpx.ConnectError("lost"), answer(200, {"deleted": True}),
+    )
+    with httpx.Client(transport=httpx.MockTransport(script)) as client, SandboxSelf(http_client=client, retry_delay=0) as vm:
+        with pytest.raises(TypeError, match="confirm_id"):
+            vm.delete_self(idempotency_key="delete-001")
+        with pytest.raises(TypeError, match="pause_jobs"):
+            vm.delete_self(confirm_id=ID, idempotency_key="delete-001", pause_jobs=True)
+        with pytest.raises(TypeError, match="require_recovery_snapshot"):
+            vm.delete_self(confirm_id=ID, idempotency_key="delete-001", require_recovery_snapshot=False)
+        for other in ("", "parent", "sbx_other", ID + " "):
+            with pytest.raises(ValueError, match="exact ID"):
+                vm.delete_self(confirm_id=other, idempotency_key="delete-001")
+        with pytest.raises(ValueError, match="idempotency_key"):
+            vm.delete_self(confirm_id=ID, idempotency_key="")
+        assert not script.sent
+        discovery = vm.capabilities()
+        assert discovery.stop_self.allowed and discovery.delete_self == DeleteSelfCapability(False, False, "not_granted", False)
+        with pytest.raises(ApiError) as refused:
+            vm.delete_self(confirm_id=ID, idempotency_key="no-grant")
+        assert refused.value.code == "not_granted"
+        assert vm.capabilities().delete_self == DeleteSelfCapability(True, False, "in_use_by_jobs", True)
+        with pytest.raises(ApiError) as refused:
+            vm.delete_self(confirm_id=ID, idempotency_key="job-blocked")
+        assert refused.value.code == "in_use_by_jobs"
+        assert vm.delete_self(confirm_id=ID, idempotency_key="delete-001").deleted
+    assert all(r.headers["authorization"] == f"Bearer {token}" for r in script.sent)
+    writes = [r for r in script.sent if r.method != "GET"]
+    assert [r.headers["idempotency-key"] for r in writes] == ["no-grant", "job-blocked", "delete-001", "delete-001"]
+    for r in writes:
+        assert r.method == "POST" and r.url.path == f"/v1/sandboxes/{ID}/capabilities/delete"
+        assert json.loads(r.content) == {"confirmId": ID}
+
+    async def run() -> None:
+        replies = Script(answer(200, {"deleted": True}))
+        async with httpx.AsyncClient(transport=httpx.MockTransport(replies)) as http, AsyncSandboxSelf(http_client=http) as vm:
+            assert (await vm.delete_self(confirm_id=ID, idempotency_key="delete-002")).deleted
+        assert replies.body(0) == {"confirmId": ID}
+
+    asyncio.run(run())
+
+
+def test_owner_creates_keep_the_exact_delete_safeguard_without_granting_general_snapshots() -> None:
+    support = {"sandboxCapabilities": True}
+    agental, script = scripted(answer(200, support), answer(201, sandbox()), answer(200, support), answer(201, sandbox()))
+    guarded: models.CapabilityGrants = {"deleteSelf": {"requireRecoverySnapshot": True}}
+    agental.sandboxes.create("guarded", capabilities=guarded)
+    agental.sandboxes.create("plain", capabilities={"deleteSelf": True})
+    assert script.body(1) == {"name": "guarded", "capabilities": guarded}
+    assert script.body(3) == {"name": "plain", "capabilities": {"deleteSelf": True}}

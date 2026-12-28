@@ -13,7 +13,7 @@ from typing import Any, Literal, NoReturn, TypeVar
 Size = str
 #: What a sandbox may reach outside itself: everything, nothing, or only the addresses it is given.
 Outbound = Literal["open", "blocked", "allowlist"]
-#: Something an API key may do, or "*" for everything, now and later. guild.as-person is held only by an app a person
+#: Something an API key may do, or "*" for ordinary actions. Only a signed-in owner can issue sandbox.delegate. guild.as-person is held only by an app a person
 #: allowed to post in their guilds as them: the API refuses it when a key is made.
 ApiKeyAction = Literal[
     "sandbox.read",
@@ -21,6 +21,7 @@ ApiKeyAction = Literal[
     "sandbox.fork",
     "sandbox.update",
     "sandbox.auto-stop",
+    "sandbox.delegate",
     "sandbox.stop",
     "sandbox.resume",
     "sandbox.delete",
@@ -32,7 +33,7 @@ ApiKeyAction = Literal[
     "ssh",
     "desktop",
     "host",
-    "site.open",
+    "endpoint.open",
     "network.write",
     "secret.read",
     "secret.write",
@@ -1112,6 +1113,198 @@ class SandboxInfo:
     buckets_unwritten: SandboxBucketsUnwritten | None = None
     #: Set while its create waits for room: it is creating, on no server. None once a server takes it or its wait is given up, for every other sandbox, and from an API older than it.
     waiting: SandboxWaiting | None = None
+    #: Fixed deletion time for a temporary child and its disk, even while stopped. None for other sandboxes.
+    capability_expires_at: str | None = None
+
+
+class DeadlineGrant(typing.TypedDict):
+    maxExtraSeconds: int
+
+
+class EndpointGrant(typing.TypedDict):
+    access: Literal["organization", "anyone"]
+
+
+class EmailOwnerGrant(typing.TypedDict):
+    maxMessages: int
+
+
+class SnapshotGrant(typing.TypedDict):
+    maxCount: int
+    maxStorageGb: int
+
+
+class ForkGrant(typing.TypedDict):
+    maxConcurrent: int
+    maxSpendMicros: int
+
+
+class RecoverySnapshotGrant(typing.TypedDict):
+    """Require a verified durable disk-only snapshot before self-deletion."""
+
+    requireRecoverySnapshot: Literal[True]
+
+
+DeleteSelfGrant = Literal[True] | RecoverySnapshotGrant
+
+
+class CapabilityGrants(typing.TypedDict, total=False):
+    """The API's grant document. An empty dict grants no actions."""
+
+    extendDeadline: DeadlineGrant
+    publishEndpoint: EndpointGrant
+    emailOwner: EmailOwnerGrant
+    stopSelf: Literal[True]
+    #: Any process can permanently delete the sandbox and its disk. Saved snapshots remain.
+    deleteSelf: DeleteSelfGrant
+    snapshots: SnapshotGrant
+    forks: ForkGrant
+
+
+class TemplateCapabilityRevision(typing.TypedDict):
+    useTemplateRevision: int
+
+
+@dataclass
+class CapabilityPolicy:
+    mode: Literal["managed"]
+    revision: int
+    capabilities: CapabilityGrants
+
+
+@dataclass
+class DeadlineCapability:
+    allowed: bool
+    reason: str | None
+    max_extra_seconds: int | None
+    spent_ms: int | None
+    remaining_ms: int | None
+    earliest_at: str | None
+    latest_at: str | None
+
+
+@dataclass
+class EndpointCapability:
+    access: Literal["organization", "anyone"] | None
+    allowed: bool
+    reason: str | None
+
+
+@dataclass
+class EmailOwnerCapability:
+    allowed: bool
+    reason: str | None
+    max_messages: int | None
+    used_messages: int
+
+
+@dataclass
+class StopSelfCapability:
+    granted: bool
+    allowed: bool
+    reason: str | None
+
+
+@dataclass
+class DeleteSelfCapability:
+    granted: bool
+    allowed: bool
+    reason: str | None
+    require_recovery_snapshot: bool
+
+
+@dataclass
+class SnapshotCapability:
+    allowed: bool
+    reason: str | None
+    max_count: int | None
+    max_storage_gb: int | None
+    used_count: int
+    used_storage_gb: int
+
+
+@dataclass
+class ForkCapability:
+    allowed: bool
+    reason: str | None
+    max_concurrent: int | None
+    max_spend_micros: int | None
+    active: int
+    reserved_micros: int
+
+
+@dataclass
+class SandboxCapabilities:
+    """This run's effective permissions at server_time. Recheck after each change."""
+
+    mode: Literal["managed"]
+    revision: int
+    server_time: str
+    auto_stop_at: str | None
+    on_timeout: Literal["delete", "stop", "pause"]
+    extend_deadline: DeadlineCapability
+    publish_endpoint: EndpointCapability
+    email_owner: EmailOwnerCapability
+    stop_self: StopSelfCapability
+    delete_self: DeleteSelfCapability
+    snapshots: SnapshotCapability
+    forks: ForkCapability
+
+
+@dataclass
+class CapabilityEmailSent:
+    sent: bool
+
+
+@dataclass
+class CapabilityStopped:
+    stopped: bool
+
+
+@dataclass
+class CapabilitySnapshot:
+    snapshot_id: str
+
+
+@dataclass
+class CapabilityFork:
+    child_id: str
+
+
+@dataclass
+class CapabilityChild:
+    child_id: str
+    status: str
+
+
+@dataclass
+class CapabilityChildren:
+    children: list[CapabilityChild]
+
+
+@dataclass
+class CapabilityResult:
+    exit_code: int | None
+    stdout: str
+    stderr: str
+    truncated: bool
+    end_reason: str | None = None
+    launched: bool | None = None
+    stdout_bytes: int | None = None
+    stderr_bytes: int | None = None
+    output_from: dict[str, int] | None = None
+
+
+@dataclass
+class CapabilityDeleted:
+    deleted: bool
+
+
+@dataclass
+class PublishedEndpoint:
+    url: str
+    port: int
+    access: Literal["organization", "anyone"]
 
 
 @dataclass
@@ -1132,6 +1325,8 @@ class SandboxAutoStop:
     #: What its time limit does when it runs out: "delete" (with its disk), "stop" (its disk kept) or "pause"
     #: (its memory kept too). None from an API older than this field.
     on_timeout: Literal["delete", "stop", "pause"] | None = None
+    #: Fixed deletion time for a temporary child and its disk, even while stopped. None for other sandboxes.
+    capability_expires_at: str | None = None
 
 
 @dataclass
@@ -1161,6 +1356,9 @@ class TemplateStart:
     region: str | None = None
     #: Its spot settings when its create says nothing of spot; None for a standard sandbox, or an API older than it.
     spot: TemplateSpot | None = None
+    #: Optional preset. A create must explicitly opt in to its exact revision.
+    capabilities: CapabilityGrants | None = None
+    capability_revision: int | None = None
 
 
 @dataclass
@@ -2065,9 +2263,13 @@ class HostRoute:
     proxy: str
     #: The public address. None when the route is not public or public addresses are off.
     url: str | None
-    #: Who may open the address: "anyone", or "organization" for your organization's people and keys with site.open.
+    #: Who may open the address: "anyone", or "organization" for your organization's people and keys with endpoint.open.
     #: None for a port with no address.
     access: Literal["anyone", "organization"] | None = None
+
+
+#: A port with an https address of its own (Network → Endpoints in the console).
+Endpoint = HostRoute
 
 
 @dataclass
@@ -2747,6 +2949,7 @@ class Policy:
     image_security: bool = False
     #: Whether the deployment offers managed software updates for existing sandboxes.
     software_updates: bool = False
+    sandbox_capabilities: bool = False
 
 
 @dataclass
@@ -3380,16 +3583,16 @@ class MetricsReading:
 
 
 @dataclass
-class SiteCount:
-    """One row of a site's top list: a page, a source, a country, a device or a browser."""
+class EndpointCount:
+    """One row of an endpoint's top list: a page, a source, a country, a device or a browser."""
 
     name: str
     count: int
 
 
 @dataclass
-class SitePoint:
-    """A site's visits and page views in one hour (over 24h) or one UTC day (over 7d)."""
+class EndpointPoint:
+    """An endpoint's visits and page views in one hour (over 24h) or one UTC day (over 7d)."""
 
     at: str
     visits: int
@@ -3397,7 +3600,7 @@ class SitePoint:
 
 
 @dataclass
-class SiteTrafficPoint:
+class EndpointTrafficPoint:
     """Responses in one UTC hour (24h) or day (7d)."""
 
     at: str
@@ -3407,7 +3610,7 @@ class SiteTrafficPoint:
 
 
 @dataclass
-class SiteTraffic:
+class EndpointTraffic:
     """Responses through one endpoint during the UTC interval [from_, to)."""
 
     from_: str
@@ -3420,17 +3623,17 @@ class SiteTraffic:
     web_socket_connections: int
     #: Mean time to response headers or proxy error. None without samples.
     average_response_ms: float | None
-    series: list[SiteTrafficPoint]
+    series: list[EndpointTrafficPoint]
 
 
 @dataclass
-class SiteAnalytics:
-    """A site's figures. A visit is one visitor on one site on one UTC day; bots are left out."""
+class EndpointAnalytics:
+    """An endpoint's figures. A visit is one visitor on one endpoint on one UTC day; bots are left out."""
 
     site_id: str
-    #: This site's own switch.
+    #: This endpoint's own switch.
     enabled: bool
-    #: The organization's switch, which each site's applies within.
+    #: The organization's switch, which each endpoint's applies within.
     organization_enabled: bool
     range: Literal["24h", "7d"]
     visits: int
@@ -3443,28 +3646,37 @@ class SiteAnalytics:
     visits_change_percent: int | None
     #: The first UTC day the lists and the filtered requests and errors cover.
     lists_from: str
-    series: list[SitePoint]
+    series: list[EndpointPoint]
     #: Paths with no query, and id-, token- and email-like parts collapsed.
-    pages: list[SiteCount]
+    pages: list[EndpointCount]
     #: Domains, or Direct.
-    sources: list[SiteCount]
-    countries: list[SiteCount]
-    devices: list[SiteCount]
-    browsers: list[SiteCount]
+    sources: list[EndpointCount]
+    countries: list[EndpointCount]
+    devices: list[EndpointCount]
+    browsers: list[EndpointCount]
     #: None if request totals are unavailable.
-    traffic: SiteTraffic | None = None
+    traffic: EndpointTraffic | None = None
     #: First retained UTC timestamp. Ignore earlier points in series when this is set.
     visitors_from: str | None = None
 
 
 @dataclass
-class OrganizationSiteAnalytics:
-    """Whether the organization's sites are counted."""
+class OrganizationEndpointAnalytics:
+    """Whether the organization's endpoints are counted."""
 
     enabled: bool
     #: True on Enterprise or with a server of your own: turning analytics on needs informed=True.
     notice_required: bool
     kept_days: int
+
+
+#: The names these had before, each the same class.
+SiteCount = EndpointCount
+SitePoint = EndpointPoint
+SiteTrafficPoint = EndpointTrafficPoint
+SiteTraffic = EndpointTraffic
+SiteAnalytics = EndpointAnalytics
+OrganizationSiteAnalytics = OrganizationEndpointAnalytics
 
 
 @dataclass

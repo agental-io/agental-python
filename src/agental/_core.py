@@ -116,6 +116,8 @@ def signed_in() -> tuple[str, str] | None:
 
 
 def settings(api_key: str | None, base_url: str | None, max_retries: int, retry_delay: float, poll_interval: float) -> Settings:
+    if not api_key and (os.environ.get("AGENTAL_SANDBOX_ID", "").strip() or os.environ.get("AGENTAL_SANDBOX_TOKEN", "").strip()):
+        raise AgentalError("Use SandboxSelf inside a sandbox. Account credentials are never selected automatically here.")
     key = api_key or os.environ.get("AGENTAL_API_KEY", "").strip()
     url = base_url or os.environ.get("AGENTAL_API_URL", "").strip()
     if not key:
