@@ -40,7 +40,7 @@ from agental import (
     TemplateBucketInput,
     verify_webhook,
 )
-from agental import GuildWait, Spot
+from agental import Spot
 from agental import __version__ as agental_version
 from agental import models
 from agental.models import json_of
@@ -2145,340 +2145,20 @@ def test_ci_jobs_with_either_guest_marker_cannot_use_an_implicit_key_or_saved_si
             SandboxSelf()
 
 
-def test_guest_guild_uses_the_run_token_and_does_not_switch_identities_on_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_client_given_the_run_token_uses_it_and_does_not_switch_identities_on_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
     token = f"ags_{ID}.1.synthetic"
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("AGENTAL_SANDBOX_ID", ID)
     monkeypatch.setenv("AGENTAL_SANDBOX_TOKEN", token)
     monkeypatch.setenv("AGENTAL_API_URL", "https://api.test")
     monkeypatch.setenv("AGENTAL_API_KEY", "ag_job")
-    monkeypatch.setenv("AGENTAL_GUILD_TOKEN", "agg_outside.synthetic")
-    script = Script(answer(200, {"guilds": []}), refusal(401, "unauthorized"))
+    script = Script(answer(200, {"apiKeys": []}), refusal(401, "unauthorized"))
     with httpx.Client(transport=httpx.MockTransport(script)) as http, Agental(token, http_client=http) as agent:
-        assert agent.guilds.mine() == []
+        assert agent.api_keys.list() == []
         with pytest.raises(ApiError, match="unauthorized"):
-            agent.guilds.mine()
+            agent.api_keys.list()
     assert len(script.sent) == 2
-    assert all(str(r.url) == "https://api.test/v1/guilds/mine" and r.headers["authorization"] == f"Bearer {token}" for r in script.sent)
-
-
-def test_a_role_is_served_by_claude_haiku_in_one_call_and_its_runner_taken_away_in_another() -> None:
-    runner = {"agent": "claude", "model": "haiku", "templateId": "tpl_1"}
-    guild = {"id": "gld_1", "name": "shop", "brief": "", "roles": [{"name": "reviewer", "seats": 1, "onDelete": "keep", "claimMinutes": None, "postsPerMinute": None, "postsTo": None, "runner": runner}], "form": [], "templates": [], "paused": None, "createdAt": "t", "updatedAt": "t"}
-    agental, script = scripted(answer(200, guild), answer(200, {**guild, "roles": [{**guild["roles"][0], "runner": None}]}))
-    served = agental.guilds.set_runner("shop", "blog manager", agent="claude", model="haiku", template_name="guild-review").roles[0].runner
-    assert served is not None and (served.agent, served.model, served.template_id) == ("claude", "haiku", "tpl_1")
-    assert agental.guilds.delete_runner("shop", "reviewer").roles[0].runner is None
-    assert [(one.method, one.url.raw_path.decode()) for one in script.sent] == [
-        ("PUT", "/v1/guilds/shop/roles/blog%20manager/runner"),
-        ("DELETE", "/v1/guilds/shop/roles/reviewer/runner"),
-    ]
-    assert json.loads(script.sent[0].content) == {"agent": "claude", "templateName": "guild-review", "model": "haiku"}
-
-
-def test_a_roles_monthly_cap_is_sent_when_given_none_takes_it_away_and_it_is_read_with_what_was_spent() -> None:
-    runner = {"agent": "claude", "model": "haiku", "templateId": "tpl_1", "monthlyCapMicros": 20_000_000, "spentThisMonthMicros": 1_500_000}
-    guild = {"id": "gld_1", "name": "shop", "brief": "", "roles": [{"name": "reviewer", "seats": 1, "onDelete": "keep", "runner": runner}], "form": [], "templates": [], "createdAt": "t", "updatedAt": "t"}
-    agental, script = scripted(answer(200, guild), answer(200, guild))
-    served = agental.guilds.set_runner("shop", "reviewer", agent="claude", template_id="tpl_1", monthly_cap_micros=20_000_000).roles[0].runner
-    assert served is not None and (served.monthly_cap_micros, served.spent_this_month_micros) == (20_000_000, 1_500_000)
-    agental.guilds.set_runner("shop", "reviewer", agent="claude", template_id="tpl_1", monthly_cap_micros=None)
-    assert [json.loads(one.content) for one in script.sent] == [
-        {"agent": "claude", "templateId": "tpl_1", "monthlyCapMicros": 20_000_000},
-        {"agent": "claude", "templateId": "tpl_1", "monthlyCapMicros": None},
-    ]
-
-
-def test_a_guild_is_made_attached_joined_listed_left_and_handed_over_by_calls_of_their_own() -> None:
-    guild = {"id": "gld_1", "name": "marketing", "brief": "", "roles": [{"name": "reviewer", "seats": 2, "onDelete": "release"}], "form": [], "templates": [], "paused": None, "createdAt": "t", "updatedAt": "t"}
-    member = {"id": "gmb_1", "name": "Atlas", "role": "reviewer", "answers": {}, "holder": "sandbox", "sandboxId": "sbx_1", "joinedAt": "t"}
-    agental, script = scripted(
-        answer(201, guild),
-        answer(200, {"templateId": "tpl_1", "roles": ["reviewer"]}),
-        answer(201, member),
-        answer(200, {"members": [member]}),
-        answer(200, {"guilds": [{"guild": guild, "rolesOpen": None, "held": [member]}]}),
-        answer(200, {**member, "sandboxId": "sbx_2"}),
-        httpx.Response(204),
-    )
-    made = agental.guilds.create("marketing", [{"name": "reviewer", "seats": 2}])
-    assert made.roles[0].on_delete == "release"
-    assert agental.guilds.attach("marketing", "tpl_1", ["reviewer"]).roles == ["reviewer"]
-    assert agental.guilds.join("marketing", "Atlas", "reviewer").sandbox_id == "sbx_1"
-    assert [one.name for one in agental.guilds.members("marketing")] == ["Atlas"]
-    assert agental.guilds.mine()[0].held[0].name == "Atlas"
-    assert agental.guilds.hand_over("marketing", "gmb_1", "sbx_2").sandbox_id == "sbx_2"
-    agental.guilds.leave("marketing", "gmb_1")
-    assert [(one.method, one.url.path) for one in script.sent] == [
-        ("POST", "/v1/guilds"),
-        ("PUT", "/v1/guilds/marketing/templates/tpl_1"),
-        ("POST", "/v1/guilds/marketing/members"),
-        ("GET", "/v1/guilds/marketing/members"),
-        ("GET", "/v1/guilds/mine"),
-        ("POST", "/v1/guilds/marketing/members/gmb_1/handover"),
-        ("DELETE", "/v1/guilds/marketing/members/gmb_1"),
-    ]
-    assert script.body(0) == {"name": "marketing", "roles": [{"name": "reviewer", "seats": 2}]}
-    assert script.body(2) == {"name": "Atlas", "role": "reviewer"}
-    assert script.body(5) == {"sandboxId": "sbx_2"}
-
-
-def test_a_guild_holder_shows_job_pause_separately_and_accepts_an_older_response() -> None:
-    holder = {"state": "ready", "reason": None, "sandboxId": "sbx_1", "memberId": "gmb_1", "jobId": "job_1"}
-    role = {"name": "reviewer", "seats": 2, "onDelete": "release", "holder": holder}
-    guild = {"id": "gld_1", "name": "shop", "brief": "", "roles": [role], "form": [], "templates": [], "paused": None, "createdAt": "t", "updatedAt": "t"}
-    paused = {**holder, "jobState": "paused", "jobPausedReason": "Its last 10 runs failed."}
-    agental, _ = scripted(answer(200, guild), answer(200, {**guild, "roles": [{**role, "holder": paused}]}))
-    older = agental.guilds.get("shop").roles[0].holder
-    current = agental.guilds.get("shop").roles[0].holder
-    assert older is not None and older.job_state is None
-    assert current is not None and current.state == "ready"
-    assert (current.job_state, current.job_paused_reason) == ("paused", "Its last 10 runs failed.")
-
-
-def test_role_updates_distinguish_omission_from_clearing_and_identity_instructions_are_set_and_read() -> None:
-    role = {"name": "reviewer", "seats": 2, "onDelete": "release"}
-    guild = {"id": "gld_1", "name": "shop", "brief": "", "roles": [role], "form": [], "templates": [], "paused": None, "createdAt": "t", "updatedAt": "t"}
-    role_instructions = "Check the tests."
-    with_role_instructions = {**guild, "roles": [{**role, "instructions": role_instructions}]}
-    member = {"id": "gmb_1", "name": "Atlas", "role": "reviewer", "answers": {}, "holder": "sandbox", "sandboxId": "sbx_1", "joinedAt": "t"}
-    member_instructions = "Check the payment tests first."
-    with_member_instructions = {**member, "instructions": member_instructions}
-    agental, script = scripted(
-        answer(201, with_role_instructions),
-        answer(200, with_role_instructions),
-        answer(200, guild),
-        answer(200, with_member_instructions),
-        answer(200, {"members": [with_member_instructions]}),
-        answer(200, {"guilds": [{"guild": with_role_instructions, "rolesOpen": None, "held": [with_member_instructions]}]}),
-        answer(200, member),
-    )
-    made = agental.guilds.create("shop", [{"name": "reviewer", "instructions": role_instructions}])
-    assert made.roles[0].instructions == role_instructions
-    updated = agental.guilds.update("shop", roles=[{"name": "reviewer", "seats": 2}])
-    assert updated.roles[0].instructions == role_instructions
-    cleared = agental.guilds.update("shop", roles=[{"name": "reviewer", "instructions": ""}])
-    assert cleared.roles[0].instructions is None
-    assert agental.guilds.set_member_instructions("shop", "gmb_1", member_instructions).instructions == member_instructions
-    assert agental.guilds.members("shop")[0].instructions == member_instructions
-    mine = agental.guilds.mine()[0]
-    assert mine.guild.roles[0].instructions == role_instructions
-    assert mine.held[0].instructions == member_instructions
-    assert agental.guilds.set_member_instructions("shop", "gmb_1", "").instructions is None
-
-    member_path = "/v1/guilds/shop/members/gmb_1/instructions"
-    assert [(one.method, one.url.path) for one in script.sent] == [
-        ("POST", "/v1/guilds"),
-        ("PATCH", "/v1/guilds/shop"),
-        ("PATCH", "/v1/guilds/shop"),
-        ("PUT", member_path),
-        ("GET", "/v1/guilds/shop/members"),
-        ("GET", "/v1/guilds/mine"),
-        ("PUT", member_path),
-    ]
-    assert script.body(0) == {"name": "shop", "roles": [{"name": "reviewer", "instructions": role_instructions}]}
-    assert script.body(1) == {"roles": [{"name": "reviewer", "seats": 2}]}
-    assert script.body(2) == {"roles": [{"name": "reviewer", "instructions": ""}]}
-    assert script.body(3) == {"instructions": member_instructions}
-    assert script.body(6) == {"instructions": ""}
-
-
-def test_guarded_identity_instructions_send_the_prior_text_and_refuse_a_conflict() -> None:
-    member = {"id": "gmb_1", "name": "Atlas", "role": "reviewer", "answers": {}, "holder": "sandbox", "sandboxId": "sbx_1", "joinedAt": "t"}
-    instructions = "Check the payment tests."
-    agental, script = scripted(
-        answer(200, {**member, "instructions": instructions}),
-        refusal(409, "guild_member_instructions_conflict"),
-        httpx.Response(502, text="bad gateway"),
-    )
-    saved = agental.guilds.set_member_instructions("shop", "gmb_1", instructions, expected_instructions="")
-    assert saved.instructions == instructions
-    with pytest.raises(ApiError) as conflict:
-        agental.guilds.set_member_instructions("shop", "gmb_1", "", expected_instructions="old instructions")
-    assert conflict.value.code == "guild_member_instructions_conflict"
-    with pytest.raises(ProxyError):
-        agental.guilds.set_member_instructions("shop", "gmb_1", "", expected_instructions=instructions)
-
-    assert [(one.method, one.url.path) for one in script.sent] == [
-        ("PUT", "/v1/guilds/shop/members/gmb_1/instructions"),
-    ] * 3
-    assert [script.body(index) for index in range(3)] == [
-        {"instructions": instructions, "expectedInstructions": ""},
-        {"instructions": "", "expectedInstructions": "old instructions"},
-        {"instructions": "", "expectedInstructions": instructions},
-    ]
-
-
-def test_a_guild_update_preview_supplies_the_revision_for_a_guarded_edit() -> None:
-    base_revision = "a" * 64
-    revision = "b" * 64
-    plan = {
-        "ok": True, "baseRevision": base_revision, "changes": ["brief"], "problems": [],
-        "guild": {"brief": "Check the tests.", "roles": [], "form": []},
-    }
-    updated = {
-        **plan["guild"], "id": "gld_1", "name": "shop", "templates": [], "paused": None,
-        "createdAt": "t", "updatedAt": "t", "revision": revision,
-    }
-    agental, script = scripted(answer(200, plan), answer(200, updated), httpx.Response(502, text="bad gateway"))
-
-    preview = agental.guilds.plan_update("shop", brief="Check the tests.")
-    assert preview.ok and preview.changes == ["brief"]
-    assert (preview.base_revision, preview.guild.brief) == (base_revision, "Check the tests.")
-    assert agental.guilds.update("shop", brief="Check the tests.", expected_revision=preview.base_revision).revision == revision
-    with pytest.raises(ProxyError):
-        agental.guilds.update("shop", brief="Check the tests.", expected_revision=revision)
-    assert [(one.method, one.url.path) for one in script.sent] == [
-        ("POST", "/v1/guilds/shop/plan"),
-        ("PATCH", "/v1/guilds/shop"),
-        ("PATCH", "/v1/guilds/shop"),
-    ]
-    assert script.body(0) == {"brief": "Check the tests."}
-    assert script.body(1) == {"brief": "Check the tests.", "expectedRevision": base_revision}
-
-
-def test_a_guild_bucket_binding_is_read_set_and_cleared_by_calls_of_their_own() -> None:
-    shared = {
-        "binding": {"bucketId": "bkt_1", "prefix": "results", "region": "eu-central"},
-        "templates": [{"templateId": "tpl_1", "access": "write", "reason": None}],
-    }
-    agental, script = scripted(answer(200, {"binding": None, "templates": None}), answer(200, shared), answer(204))
-    empty = agental.guilds.bucket("shop")
-    assert empty.binding is None and empty.templates is None
-    configured = agental.guilds.set_bucket("shop", "bkt_1", prefix="results")
-    binding = configured.binding
-    assert binding is not None
-    assert (binding.bucket_id, binding.prefix, binding.region) == ("bkt_1", "results", "eu-central")
-    assert configured.templates is not None and configured.templates[0].access == "write"
-    agental.guilds.clear_bucket("shop")
-    assert [(one.method, one.url.path) for one in script.sent] == [
-        ("GET", "/v1/guilds/shop/bucket"),
-        ("PUT", "/v1/guilds/shop/bucket"),
-        ("DELETE", "/v1/guilds/shop/bucket"),
-    ]
-    assert script.body(1) == {"bucketId": "bkt_1", "prefix": "results"}
-
-
-def test_file_paths_are_sent_with_the_answer_and_paged_across_the_guild_or_for_one_request() -> None:
-    file = {
-        "id": "gfl_1", "requestId": "gms_1", "answerId": "gms_2", "memberId": "gmb_1",
-        "bucketId": "bkt_1", "path": "résumé.pdf", "createdAt": "t",
-    }
-    message = {
-        "id": "gms_2", "seq": 2, "channel": "general", "from": {"kind": "member", "memberId": "gmb_1", "name": "Atlas"},
-        "to": None, "toRole": None, "text": "Done.", "createdAt": "t", "kind": "answer", "answers": "gms_1", "request": None,
-    }
-    agental, script = scripted(
-        answer(201, message),
-        answer(200, {"files": [file], "nextCursor": "gfl_1"}),
-        answer(200, {"files": [], "nextCursor": None}),
-        answer(200, {
-            "files": [{**file, "sandboxPath": "results/résumé.pdf"}],
-            "nextCursor": None,
-            "sandboxBucket": "project-results",
-        }),
-    )
-    posted = agental.guilds.post("shop", "Done.", as_="gmb_1", answers="gms_1", retry_key="reply-1", files=["résumé.pdf"])
-    assert posted.id == "gms_2"
-    assert script.body(0) == {"text": "Done.", "as": "gmb_1", "answers": "gms_1", "retryKey": "reply-1", "files": [{"path": "résumé.pdf"}]}
-    page = agental.guilds.files("shop", limit=1)
-    assert page.next_cursor == "gfl_1"
-    assert (page.files[0].bucket_id, page.files[0].path) == ("bkt_1", "résumé.pdf")
-    assert page.sandbox_bucket is None and page.files[0].sandbox_path is None
-    last = agental.guilds.files("shop", cursor=page.next_cursor, limit=1)
-    assert last.files == [] and last.next_cursor is None
-    request_page = agental.guilds.request_files("shop", "gms_1")
-    assert request_page.sandbox_bucket == "project-results"
-    assert request_page.files[0].request_id == "gms_1"
-    assert request_page.files[0].path == "résumé.pdf"
-    assert request_page.files[0].sandbox_path == "results/résumé.pdf"
-    assert [(one.method, one.url.path, dict(one.url.params)) for one in script.sent] == [
-        ("POST", "/v1/guilds/shop/channels/general/messages", {}),
-        ("GET", "/v1/guilds/shop/files", {"limit": "1"}),
-        ("GET", "/v1/guilds/shop/files", {"cursor": "gfl_1", "limit": "1"}),
-        ("GET", "/v1/guilds/shop/requests/gms_1/files", {}),
-    ]
-
-
-def test_a_guild_is_planned_with_one_call_that_makes_nothing_and_its_problems_come_back_as_data() -> None:
-    plan = {
-        "ok": False,
-        "problems": [{"field": "templates[0]", "code": "template_not_found", "message": "No template."}],
-        "guild": {
-            "name": "shop", "brief": "", "form": [], "templates": [],
-            "roles": [{"name": "pm", "seats": 1, "onDelete": "keep", "claimMinutes": None, "postsPerMinute": None, "postsTo": None}],
-        },
-    }
-    agental, script = scripted(answer(200, plan))
-    answered = agental.guilds.plan("shop", [{"name": "pm", "seats": 1}], templates=[{"templateName": "writers"}])
-    assert answered.ok is False
-    assert answered.problems[0].code == "template_not_found"
-    assert answered.guild.roles[0].on_delete == "keep"
-    assert [(one.method, one.url.path) for one in script.sent] == [("POST", "/v1/guilds/plan")]
-    assert script.body(0) == {"name": "shop", "roles": [{"name": "pm", "seats": 1}], "templates": [{"templateName": "writers"}]}
-
-
-def test_a_ready_made_guild_is_planned_and_made_from_its_pattern_by_one_call_each_and_the_trigger_secret_comes_back_once() -> None:
-    plan = {"ok": True, "problems": [], "guild": {"name": "support-desk", "brief": "", "roles": [], "form": [], "templates": [], "triggers": [{"name": "helpdesk", "toRole": "triage"}]}}
-    trigger = {
-        "id": "gtr_1", "name": "helpdesk", "toRole": "triage", "channel": "general", "url": "https://agental.run/gtr_1", "signature": "bearer",
-        "header": None, "ratePerMinute": 10, "signingSecretSet": False, "events": None, "createdAt": "t", "rotatedAt": None,
-    }
-    made = {
-        "id": "gld_1", "name": "support-desk", "brief": "", "roles": [], "form": [], "templates": [], "paused": None, "mail": None,
-        "createdAt": "t", "updatedAt": "t", "triggers": [{"trigger": trigger, "secret": "s3cret"}],
-    }
-    agental, script = scripted(answer(200, plan), answer(201, made))
-    planned = agental.guilds.plan_from("support-desk", template_name="agents")
-    assert planned.guild.triggers is not None and planned.guild.triggers[0].to_role == "triage"
-    created = agental.guilds.create_from("support-desk", template_name="agents", monthly_cap_micros=None)
-    assert created.triggers is not None and created.triggers[0].secret == "s3cret"
-    assert [(one.method, one.url.path) for one in script.sent] == [("POST", "/v1/guilds/plan"), ("POST", "/v1/guilds")]
-    assert script.body(0) == {"from": "support-desk", "templateName": "agents"}
-    assert script.body(1) == {"from": "support-desk", "templateName": "agents", "monthlyCapMicros": None}
-
-
-def test_a_guilds_messages_are_posted_read_confirmed_asked_taken_closed_noted_and_paused_by_calls_of_their_own() -> None:
-    message = {
-        "id": "gms_1", "seq": 1, "channel": "general", "from": {"kind": "member", "memberId": "gmb_1", "name": "Atlas"}, "to": None, "toRole": "reviewer",
-        "text": "Review a1b2c3", "createdAt": "t", "kind": "request", "answers": None,
-        "request": {"open": True, "claimedBy": None, "claimedUntil": None, "closedReason": None, "answerId": None},
-    }
-    guild = {"id": "gld_1", "name": "crew", "brief": "", "roles": [], "form": [], "templates": [], "paused": "person", "createdAt": "t", "updatedAt": "t"}
-    agental, script = scripted(
-        answer(200, {"channels": [{"id": "gch_1", "name": "general", "latest": 0}]}),
-        answer(201, message),
-        answer(200, {"messages": [message], "place": None}),
-        answer(200, {"place": 1}),
-        answer(200, {"owed": [message], "waiting": [], "open": []}),
-        answer(200, message),
-        answer(200, message),
-        answer(200, {"text": "on it", "updatedAt": "t"}),
-        answer(200, guild),
-    )
-    assert agental.guilds.channels("crew")[0].name == "general"
-    posted = agental.guilds.post("crew", "Review a1b2c3", as_="gmb_1", to_role="reviewer", request=True, retry_key="r-1")
-    assert (posted.from_.name, posted.kind, posted.request and posted.request.open) == ("Atlas", "request", True)
-    assert agental.guilds.read("crew", as_="gmb_2", wait=30).messages[0].seq == 1
-    assert agental.guilds.confirm("crew", "gmb_2", 1) == 1
-    assert agental.guilds.requests("crew", as_="gmb_2").owed[0].id == "gms_1"
-    agental.guilds.claim("crew", "gms_1", "gmb_2")
-    agental.guilds.close("crew", "gms_1", as_="gmb_1")
-    assert agental.guilds.set_notes("crew", "gmb_1", "on it").text == "on it"
-    assert agental.guilds.pause("crew").paused == "person"
-    assert [(one.method, one.url.path, one.url.query.decode()) for one in script.sent] == [
-        ("GET", "/v1/guilds/crew/channels", ""),
-        ("POST", "/v1/guilds/crew/channels/general/messages", ""),
-        ("GET", "/v1/guilds/crew/channels/general/messages", "as=gmb_2&wait=30"),
-        ("POST", "/v1/guilds/crew/channels/general/place", ""),
-        ("GET", "/v1/guilds/crew/requests", "as=gmb_2"),
-        ("POST", "/v1/guilds/crew/requests/gms_1/claim", ""),
-        ("POST", "/v1/guilds/crew/requests/gms_1/close", ""),
-        ("PUT", "/v1/guilds/crew/members/gmb_1/notes", ""),
-        ("POST", "/v1/guilds/crew/pause", ""),
-    ]
-    assert script.body(1) == {"text": "Review a1b2c3", "as": "gmb_1", "toRole": "reviewer", "request": True, "retryKey": "r-1"}
-    assert script.body(3) == {"as": "gmb_2", "upTo": 1}
+    assert all(str(r.url) == "https://api.test/v1/api-keys" and r.headers["authorization"] == f"Bearer {token}" for r in script.sent)
 
 
 def test_a_webhook_is_taken_for_agentals_only_with_the_signature_its_secret_gives_its_body() -> None:
@@ -4391,62 +4071,6 @@ def test_a_size_made_is_not_sent_again_after_a_failing_host() -> None:
     assert len(script.sent) == 1
 
 
-def test_a_guilds_addresses_are_made_listed_changed_rotated_and_deleted_and_a_request_waits_on_an_event_from_outside() -> None:
-    trigger = {
-        "id": "gtr_1",
-        "name": "ci",
-        "toRole": "builder",
-        "channel": "general",
-        "url": "https://agental.run/gtr_1",
-        "signature": "github",
-        "header": None,
-        "ratePerMinute": 10,
-        "signingSecretSet": False,
-        "events": ["workflow_run.completed"],
-        "createdAt": "2026-12-08T10:00:00.000Z",
-        "rotatedAt": None,
-    }
-    message = {
-        "id": "gms_1",
-        "seq": 1,
-        "channel": "general",
-        "from": {"kind": "member", "memberId": "gmb_1", "name": "Atlas", "via": None},
-        "to": None,
-        "toRole": None,
-        "text": "Wake me when CI on #12 ends.",
-        "createdAt": "2026-12-08T10:00:00.000Z",
-        "kind": "request",
-        "answers": None,
-        "request": {"open": True, "claimedBy": None, "claimedUntil": None, "closedReason": None, "answerId": None, "answerReceivedAt": None},
-        "waitsFor": {"subject": "github:acme/shop#12", "event": "workflow_run.completed"},
-    }
-    agental, script = scripted(
-        answer(201, {"trigger": trigger, "secret": "gts_first"}),
-        answer(200, {"triggers": [trigger]}),
-        answer(200, {**trigger, "events": None}),
-        answer(200, {"trigger": trigger, "secret": "gts_second"}),
-        answer(204),
-        answer(200, {"calls": [{"id": "call_1", "triggerId": "gtr_1", "at": "2026-12-08T10:05:00.000Z", "status": 401, "reason": "no X-Hub-Signature-256 header was sent", "from": "203.0.113.9"}]}),
-        answer(201, message),
-    )
-
-    made = agental.guilds.triggers.create("shop", "ci", to_role="builder", signature="github", events=["workflow_run.completed"])
-    assert (made.secret, made.trigger.events) == ("gts_first", ["workflow_run.completed"])
-    assert (script.sent[0].method, script.sent[0].url.path, script.body(0)) == ("POST", "/v1/guilds/shop/triggers", {"name": "ci", "toRole": "builder", "signature": "github", "events": ["workflow_run.completed"]})
-    assert agental.guilds.triggers.list("shop")[0].url == "https://agental.run/gtr_1"
-    assert agental.guilds.triggers.update("shop", "ci", every_event=True).events is None
-    assert (script.sent[2].method, script.sent[2].url.path, script.body(2)) == ("PATCH", "/v1/guilds/shop/triggers/ci", {"events": None})
-    assert agental.guilds.triggers.rotate("shop", "ci").secret == "gts_second"
-    assert (script.sent[3].method, script.sent[3].url.path) == ("POST", "/v1/guilds/shop/triggers/ci/rotate")
-    agental.guilds.triggers.delete("shop", "ci")
-    assert (script.sent[4].method, script.sent[4].url.path) == ("DELETE", "/v1/guilds/shop/triggers/ci")
-    refused = agental.guilds.calls("shop")
-    assert (refused[0].status, refused[0].trigger_id, refused[0].from_) == (401, "gtr_1", "203.0.113.9")
-    posted = agental.guilds.post("shop", "Wake me when CI on #12 ends.", as_="gmb_1", request=True, waits_for=GuildWait(subject="github:acme/shop#12", event="workflow_run.completed"))
-    assert posted.waits_for == GuildWait(subject="github:acme/shop#12", event="workflow_run.completed")
-    assert script.body(6) == {"text": "Wake me when CI on #12 ends.", "as": "gmb_1", "request": True, "waitsFor": {"subject": "github:acme/shop#12", "event": "workflow_run.completed"}}
-
-
 def test_no_object_of_the_sdk_shows_the_api_key_in_repr_vars_or_a_pickle() -> None:
     """SEC-KEY-2."""
     key = "ag_secret_key_that_must_not_print"
@@ -4487,10 +4111,8 @@ def test_no_object_of_the_sdk_shows_the_api_key_in_repr_vars_or_a_pickle() -> No
     [
         (models.CreatedApiKey, {"id": "key_1", "name": "ci", "secret": SHOWN_ONCE_SECRET}, lambda made: made.secret),
         (models.JobTriggerWithSecret, {"trigger": {"id": "trg_1"}, "secret": SHOWN_ONCE_SECRET}, lambda made: made.secret),
-        (models.GuildTriggerWithSecret, {"trigger": {"id": "gtr_1"}, "secret": SHOWN_ONCE_SECRET}, lambda made: made.secret),
         (models.Webhook, {"id": "wh_1", "deliveries": [], "signingSecret": SHOWN_ONCE_SECRET}, lambda made: made.signing_secret),
         (models.ServerToJoin, {"server": {"id": "box_1"}, "join": {"token": SHOWN_ONCE_SECRET, "expiresAt": "t", "installCommand": f"(echo AGENTAL_JOIN_TOKEN={SHOWN_ONCE_SECRET}; curl -fsSL https://agental.io/server) | sudo bash"}}, lambda made: made.join.token),
-        (models.CreatedGuild, {"id": "gld_1", "triggers": [{"trigger": {"id": "gtr_1"}, "secret": SHOWN_ONCE_SECRET}]}, lambda made: made.triggers[0].secret),
     ],
 )
 def test_a_secret_given_once_is_read_on_purpose_and_never_printed_logged_dumped_or_pickled(model: type, answer_with_secret: dict[str, Any], read: Any) -> None:

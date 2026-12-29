@@ -26,22 +26,8 @@ NAMED = {
     "Sandbox": models.SandboxInfo,
     "Approval": models.Approval,
     "ApprovalApprovers": models.ApprovalApprovers,
-    "Guild": models.Guild,
-    "GuildChannel": models.GuildChannel,
-    "GuildMessage": models.GuildMessage,
-    "GuildTrigger": models.GuildTrigger,
-    "GuildTriggerWithSecret": models.GuildTriggerWithSecret,
-    "GuildWait": models.GuildWait,
-    "GuildNotes": models.GuildNotes,
-    "GuildMember": models.GuildMember,
     "Sso": models.Sso,
     "Member": models.Member,
-    "GuildTemplate": models.GuildTemplate,
-    "GuildRole": models.GuildRole,
-    "GuildHandoff": models.GuildHandoff,
-    "GuildBarrier": models.GuildBarrier,
-    "GuildBarrierWithRequests": models.GuildBarrierWithRequests,
-    "GuildFormField": models.GuildFormField,
     "SandboxAutoStop": models.SandboxAutoStop,
     "ExecResult": models.ExecResult,
     "Command": models.Command,
@@ -114,7 +100,7 @@ def resolved(schema: dict[str, Any], schemas: dict[str, Any]) -> dict[str, Any]:
 RETIRED = {"Prices": {"volumeDiscount"}, "Plan": {"sandboxesAtOnce", "burst"}, "Billing": {"discount", "sandboxesAtOnce"}}
 
 
-SHOWN_ONCE = {"CreatedApiKey": {"secret"}, "JobTriggerWithSecret": {"secret"}, "GuildTriggerWithSecret": {"secret"}, "Webhook": {"signingSecret"}, "ServerJoin": {"token", "installCommand"}}
+SHOWN_ONCE = {"CreatedApiKey": {"secret"}, "JobTriggerWithSecret": {"secret"}, "Webhook": {"signingSecret"}, "ServerJoin": {"token", "installCommand"}}
 
 
 def differences(model: type, schema: dict[str, Any], schemas: dict[str, Any], where: str) -> list[str]:
@@ -151,9 +137,6 @@ def test_every_model_names_the_fields_the_api_answers_with() -> None:
     # A key as it is made is a key with its secret, which the document says in two parts.
     key, secret = schemas["CreatedApiKey"]["allOf"]
     found += differences(models.CreatedApiKey, {"properties": {**resolved(key, schemas)["properties"], **secret["properties"]}}, schemas, "CreatedApiKey")
-    # So is a guild as a create answers it: a guild, with the addresses a ready-made one came with.
-    guild, made = schemas["CreatedGuild"]["allOf"]
-    found += differences(models.CreatedGuild, {"properties": {**resolved(guild, schemas)["properties"], **made["properties"]}}, schemas, "CreatedGuild")
     assert found == []
 
 

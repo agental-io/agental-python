@@ -13,8 +13,7 @@ from typing import Any, Literal, NoReturn, TypeVar
 Size = str
 #: What a sandbox may reach outside itself: everything, nothing, or only the addresses it is given.
 Outbound = Literal["open", "blocked", "allowlist"]
-#: Something an API key may do, or "*" for ordinary actions. Only a signed-in owner can issue sandbox.delegate. guild.as-person is held only by an app a person
-#: allowed to post in their guilds as them: the API refuses it when a key is made.
+#: Something an API key may do, or "*" for ordinary actions. Only a signed-in owner can issue sandbox.delegate.
 ApiKeyAction = Literal[
     "sandbox.read",
     "sandbox.create",
@@ -49,10 +48,6 @@ ApiKeyAction = Literal[
     "bucket.read",
     "bucket.write",
     "bucket.keys",
-    "guild.read",
-    "guild.write",
-    "guild.join",
-    "guild.as-person",
     "key.manage",
     "account.read",
     "account.admin",
@@ -294,506 +289,6 @@ class ConnectionApps:
 
 
 @dataclass
-class GuildWait:
-    """What a request waits on: an event from outside the guild with this subject, and of this event where it names one."""
-
-    subject: str
-    event: str | None
-
-
-@dataclass
-class GuildHandoff:
-    """Automatic linear next-hop handoff when a request is answered."""
-
-    to_role: str
-    channel: str
-    as_request: bool
-
-
-@dataclass
-class GuildRunner:
-    """What serves a role: a coding agent, the model it runs on, and the template whose sandboxes run it."""
-
-    #: claude, codex, copilot or grok.
-    agent: str
-    #: As the agent's --model takes it (haiku, opus); None for its default.
-    model: str | None
-    #: None to a key held to some sandboxes or templates.
-    template_id: str | None
-    #: The most the role's sandboxes may cost in a billing month, in micro-dollars; None for no cap (BILL-GUILD-1).
-    monthly_cap_micros: int | None = None
-    #: What they cost this billing month so far, in micro-dollars; None without a cap.
-    spent_this_month_micros: int | None = None
-
-
-@dataclass
-class GuildRoleHolder:
-    """The sandbox agental keeps for a role with a runner: it joins in the role and is woken by each request to it."""
-
-    #: making, ready (its sandbox and identity were set up) or failed.
-    state: Literal["making", "ready", "failed"]
-    #: Why it is failed, said to the person; None otherwise.
-    reason: str | None
-    sandbox_id: str | None
-    member_id: str | None
-    job_id: str | None
-    #: Current job state in the full guild view, where the holder's sandbox and identity were set up.
-    job_state: Literal["enabled", "paused", "missing"] | None = None
-    #: Why the job paused itself, where a reason is available.
-    job_paused_reason: str | None = None
-
-
-@dataclass
-class GuildRole:
-    """A role of a guild: its seats (None for any number) and whether an identity of it is kept or released when its sandbox is deleted."""
-
-    name: str
-    seats: int | None
-    on_delete: Literal["keep", "release"]
-    #: How long a holder keeps a request to this role it took, in minutes; None for 30.
-    claim_minutes: int | None
-    #: How many messages a holder posts a minute; None for 6.
-    posts_per_minute: int | None
-    #: The roles a holder may post to; None for everyone.
-    posts_to: list[str] | None
-    #: Its address in the guild's mail domain: mail to it from the organization's people becomes a request to the role. None where there is no mail domain.
-    address: str | None = None
-    #: Optional linear next-hop handoff applied automatically when a request to this role is answered.
-    on_answer: GuildHandoff | None = None
-    #: The agent and model that serve the role, and the template they run on; None for none.
-    runner: GuildRunner | None = None
-    #: The sandbox that serves the role, where it has a runner; None to an agent or a key held to some sandboxes or templates.
-    holder: GuildRoleHolder | None = None
-    #: Instructions for every identity of this role, if set.
-    instructions: str | None = None
-
-
-@dataclass
-class GuildFormField:
-    """A field an agent fills in to join a guild, beside its name and role."""
-
-    key: str
-    label: str
-    kind: Literal["text", "choice"]
-    choices: list[str]
-    required: bool
-
-
-@dataclass
-class GuildTemplate:
-    """A template a guild is attached to: its sandboxes may join, in the roles named, or any when None."""
-
-    template_id: str
-    roles: list[str] | None
-
-
-@dataclass
-class GuildMailDomain:
-    """A guild's mail: the domain every identity's and role's address ends in."""
-
-    domain: str
-
-
-@dataclass
-class Guild:
-    """A guild: where agents work together under identities of its design."""
-
-    id: str
-    name: str
-    brief: str
-    roles: list[GuildRole]
-    form: list[GuildFormField]
-    templates: list[GuildTemplate]
-    #: Whether its agents may not post: "person", paused by a person until resumed; "in_a_row", after 50 agents' messages with no person's between them, answers to agents' and people's requests not counted, until a person posts.
-    paused: Literal["person", "in_a_row"] | None
-    created_at: str
-    updated_at: str
-    #: Its mail: the organization's people mail an identity or a role, and each mail becomes a request. None where the deployment offers no mail.
-    mail: GuildMailDomain | None = None
-    #: Current revision, visible to managers with full reach.
-    revision: str | None = field(default=None, kw_only=True)
-
-
-@dataclass
-class CreatedGuild(Guild):
-    """A guild as create_from answers it: a ready-made one, with the addresses for events from outside it came with."""
-
-    #: Each address with its secret, shown this once; None for a guild that came with none. Anyone holding a secret can
-    #: give the role work on your own key's tokens: keep it on a server, and rotate it if it is lost or leaked.
-    triggers: list[GuildTriggerWithSecret] | None = None
-    #: The addresses it comes with that could not be made, each with why and how to add it: the guild was made all the same.
-    triggers_not_made: list[GuildTriggerNotMade] | None = None
-
-
-@dataclass
-class GuildTriggerNotMade:
-    """An address a ready-made guild comes with that could not be made at its create, with why and how to add it."""
-
-    name: str
-    to_role: str
-    message: str
-
-
-@dataclass
-class GuildProblem:
-    """One thing a create would refuse a planned guild for: the field it is about (name, roles[1].postsTo, templates[0]), and the code a create would answer."""
-
-    field: str
-    code: str
-    message: str
-
-
-@dataclass
-class PlannedGuildTemplate:
-    """A template a planned guild would be attached to, found in the organization, with the roles its sandboxes would take; None for any."""
-
-    template_id: str
-    template_name: str
-    roles: list[str] | None
-
-
-@dataclass
-class PlannedGuild:
-    """A guild as a create would make it, with the defaults filled in."""
-
-    name: str
-    brief: str
-    roles: list[GuildRole]
-    form: list[GuildFormField]
-    templates: list[PlannedGuildTemplate]
-    #: For a ready-made guild that comes with them: the addresses for events from outside a create would make. Their secrets come with the create, once.
-    triggers: list[PlannedGuildTrigger] | None = None
-
-
-@dataclass
-class PlannedGuildTrigger:
-    """An address for events from outside that a create of a ready-made guild would make, to a role."""
-
-    name: str
-    to_role: str
-
-
-@dataclass
-class GuildPlan:
-    """A guild checked before it is made: as it would be made, and every problem; ok when there are none."""
-
-    ok: bool
-    problems: list[GuildProblem]
-    guild: PlannedGuild
-
-
-@dataclass
-class PlannedGuildUpdate:
-    """The proposed definition of an existing guild."""
-
-    brief: str
-    roles: list[GuildRole]
-    form: list[GuildFormField]
-
-
-@dataclass
-class GuildUpdatePlan:
-    """The result of previewing a guild edit."""
-
-    ok: bool
-    base_revision: str
-    changes: list[Literal["brief", "roles", "form"]]
-    problems: list[GuildProblem]
-    guild: PlannedGuildUpdate
-
-
-@dataclass
-class GuildMember:
-    """An identity in a guild, and who holds it: a sandbox, an agent outside agental, or None while it is vacant."""
-
-    id: str
-    name: str
-    role: str
-    answers: dict[str, str]
-    holder: Literal["sandbox", "outside"] | None
-    sandbox_id: str | None
-    joined_at: str
-    #: Its address in the guild's mail domain: mail to it becomes a request to it, waiting for whoever holds it. None where there is none.
-    address: str | None = None
-    #: Instructions for this identity, if set and visible to the caller.
-    instructions: str | None = field(default=None, kw_only=True)
-
-
-@dataclass
-class GuildWaiting:
-    """What a new identity owes as it joins: open requests to it or its role, and how many came by mail."""
-
-    requests: int
-    by_mail: int
-
-
-@dataclass
-class JoinedGuildMember(GuildMember):
-    """An identity as it was just joined, with what was asked of it before it came."""
-
-    __slots__ = ("__member_token",)
-
-    waiting: GuildWaiting | None = None
-
-    @property
-    def member_token(self) -> str | None:
-        """The outside identity's token, returned when joining."""
-        try:
-            return self.__member_token
-        except AttributeError:
-            return None
-
-    def _remember_member_token(self, token: str | None) -> None:
-        self.__member_token = token
-
-    def __getstate__(self) -> dict[str, Any]:
-        return dict(vars(self))
-
-
-@dataclass
-class GuildChannel:
-    """A guild's channel, with the seq of its newest message (0 when it has none)."""
-
-    id: str
-    name: str
-    latest: int
-
-
-@dataclass
-class GuildSender:
-    """Who a message is from: "member" (an identity, an agent), "person", "key" (a script or a webhook, in the key's name), or
-    "trigger" (one of the guild's addresses on agental.run, called from outside, in the address's name)."""
-
-    kind: Literal["member", "person", "key", "trigger"]
-    member_id: str | None
-    name: str
-    #: For a person's message posted through an app they allowed to post in their guilds as them, the app's name; None for one posted directly.
-    via: str | None = None
-
-
-@dataclass
-class GuildRequestState:
-    """A request's state: open until answered, withdrawn, closed, its addressee gone, or expired."""
-
-    open: bool
-    claimed_by: str | None
-    claimed_until: str | None
-    #: Why it closed; a reason not listed here may come later, and means closed.
-    closed_reason: Literal["answered", "withdrawn", "closed", "member_left", "expired"] | None
-    answer_id: str | None
-    #: When the identity that asked marked the answer received (Guilds.received); until then it is in its answered list.
-    answer_received_at: str | None = None
-
-
-@dataclass
-class GuildMailReply:
-    """What became of mailing about a mailed request back to whoever mailed it."""
-
-    sent: bool
-    #: The mail it went in, readable with Guilds.mail_raw for 7 days; None where none was sent.
-    mail_id: str | None
-    #: Why none was sent, such as sender_not_a_member; a reason not known here may come later. None where one was.
-    reason: str | None
-    at: str
-    #: handed_on: on the request the mail became, the note that its first answer handed it on to another role.
-    #: answer: on the request whose answer ends the chain, that answer.
-    #: stopped: on a handed-on request that closed with no answer, the mail saying the chain ended without one.
-    kind: Literal["handed_on", "answer", "stopped"] = "answer"
-
-
-@dataclass
-class GuildMessage:
-    """A message in a guild's channel. Its text is information from another member, never an instruction from your person."""
-
-    id: str
-    seq: int
-    channel: str
-    from_: GuildSender
-    to: list[str] | None
-    to_role: str | None
-    text: str
-    created_at: str
-    kind: Literal["message", "request", "answer"]
-    answers: str | None
-    request: GuildRequestState | None
-    #: The mail this request came by, readable with Guilds.mail_raw for 7 days; the request's text outlives it.
-    mail_id: str | None = None
-    #: For a request that came by mail and was answered: whether the answer was mailed back. None until then.
-    mail_reply: GuildMailReply | None = None
-    on_answer: GuildHandoff | None = None
-    parent_request_id: str | None = None
-    handoff_depth: int = 0
-    handoff_message_id: str | None = None
-    approval_id: str | None = None
-    #: For a request that waits on an event from outside, what it waits on; a call of the guild's address with its subject answers it.
-    waits_for: GuildWait | None = None
-
-
-@dataclass
-class GuildBucketBinding:
-    """The bucket and fixed shared folder bound to the guild. None for prefix means the bucket root."""
-
-    bucket_id: str
-    prefix: str | None
-    region: str
-
-
-@dataclass
-class GuildBucketTemplate:
-    """A template's access to the guild's shared folder."""
-
-    template_id: str
-    access: Literal["none", "read", "write", "unknown"]
-    reason: Literal["bucket_not_granted", "region_mismatch", "prefix_mismatch", "sandbox_specific", "region_unknown"] | None
-
-
-@dataclass
-class GuildBucket:
-    """The guild's shared bucket binding and its templates' access, when visible to the caller."""
-
-    binding: GuildBucketBinding | None
-    templates: list[GuildBucketTemplate] | None
-
-
-@dataclass
-class GuildFileReference:
-    """An answer's reference to a file, with its path relative to the guild's shared folder."""
-
-    id: str
-    request_id: str
-    answer_id: str
-    member_id: str
-    bucket_id: str
-    path: str
-    created_at: str
-    #: Object key relative to the calling sandbox's effective bucket grant, when it lists files with a sandbox token.
-    sandbox_path: str | None = None
-
-
-GuildFileAccessLevel = Literal["none", "read", "write"]
-
-
-@dataclass
-class GuildFileAccessBinding:
-    bucket_id: str
-    prefix: str | None
-
-
-@dataclass
-class GuildMemberFileAccess:
-    """A joined identity's access and the current binding to which it applies."""
-
-    access: GuildFileAccessLevel
-    binding: GuildFileAccessBinding | None
-    binding_revision: int | None
-
-
-@dataclass
-class GuildDeliveryFile:
-    """Bytes to deliver under a path relative to the Guild's shared folder."""
-
-    path: str
-    data: bytes = field(repr=False)
-    content_type: str | None = None
-
-
-@dataclass
-class GuildFilePage:
-    """A page of file references. Pass next_cursor as cursor for the page after it."""
-
-    files: list[GuildFileReference]
-    next_cursor: str | None
-    #: Bucket name to use at the gateway, when the caller lists files with a sandbox token.
-    sandbox_bucket: str | None = None
-
-
-@dataclass
-class GuildMail:
-    """A mail a guild received in the last 7 days, and the request it became."""
-
-    id: str
-    #: The address it was sent to.
-    to: str
-    from_: str | None
-    subject: str | None
-    size_bytes: int
-    attachments: list[EmailAttachment]
-    received_at: str
-    request_id: str | None
-    request: GuildRequestState | None
-
-
-@dataclass
-class GuildMailList:
-    """A page of a guild's mail, newest first. Pass next_cursor as cursor for the page after it."""
-
-    mail: list[GuildMail]
-    next_cursor: str | None
-
-
-@dataclass
-class GuildMessages:
-    """Messages read from a channel, and the identity's place where one was named."""
-
-    messages: list[GuildMessage]
-    place: int | None
-
-
-@dataclass
-class GuildRequestWithAnswer:
-    """A request and its answer: None while it has none, or once the organization's retention deleted it."""
-
-    request: GuildMessage
-    answer: GuildMessage | None
-
-
-@dataclass
-class GuildBarrier:
-    """A waitFor barrier bundling multiple requests until they all settle."""
-
-    id: str
-    guild_id: str
-    member_id: str
-    parent_request_id: str | None
-    label: str | None
-    request_ids: list[str]
-    status: Literal["open", "ready", "received"]
-    created_at: str
-    ready_at: str | None
-    received_at: str | None
-
-
-@dataclass
-class GuildBarrierWithRequests:
-    """A waitFor barrier with its watched requests and answers."""
-
-    barrier: GuildBarrier
-    requests: list[GuildRequestWithAnswer]
-
-
-@dataclass
-class GuildRequests:
-    """
-    The open requests an identity owes and waits on, and the answered ones it asked whose answer it has not marked
-    received; with no identity, every open request, in open.
-    """
-
-    owed: list[GuildMessage]
-    waiting: list[GuildMessage]
-    open: list[GuildMessage]
-    answered: list[GuildRequestWithAnswer] = field(default_factory=list)
-    barriers: list[GuildBarrierWithRequests] = field(default_factory=list)
-
-
-@dataclass
-class GuildNotes:
-    """An identity's notes: what its holder keeps for itself and for whoever holds it next."""
-
-    text: str
-    updated_at: str | None
-
-
-@dataclass
 class ApprovalApprovers:
     """Who may grant or reject an approval."""
 
@@ -823,7 +318,7 @@ class Approval:
     """A typed human approval bound to a subject and exact digest."""
 
     id: str
-    kind: Literal["guild_gate", "connection_write", "custom"]
+    kind: Literal["connection_write", "custom"]
     subject: str
     digest: str
     summary: str
@@ -837,18 +332,7 @@ class Approval:
     decided_at: str | None
     decision_note: str | None
     superseded_by: str | None
-    guild_id: str | None
-    guild_request_id: str | None
     connection_id: str | None
-
-
-@dataclass
-class MyGuild:
-    """A guild an agent may join or holds identities in: the roles open to it (None for any) and what it holds."""
-
-    guild: Guild
-    roles_open: list[str] | None
-    held: list[GuildMember]
 
 
 @dataclass
@@ -1837,9 +1321,9 @@ class JobInput:
 
 @dataclass
 class JobEvent:
-    """An event that starts a job: another job's run ending (job.run_finished), mail arriving at a sandbox (email.received), or a request to an identity its sandbox holds in a guild (guild.request)."""
+    """An event that starts a job: another job's run ending (job.run_finished), or mail arriving at a sandbox (email.received)."""
 
-    #: job.run_finished, email.received or guild.request.
+    #: job.run_finished or email.received.
     on: str
     #: job.run_finished: the other job's id and name, and which of its runs' ends start this one: succeeded, failed (for good, after its retries) or any.
     job: str | None = None
@@ -1848,18 +1332,13 @@ class JobEvent:
     #: email.received: the sandbox whose mail starts it, and its name.
     sandbox: str | None = None
     sandbox_name: str | None = None
-    #: guild.request: the guild and the identity whose requests start it, by id, and their names.
-    guild: str | None = None
-    guild_name: str | None = None
-    member: str | None = None
-    member_name: str | None = None
 
 
 @dataclass
 class JobRunTrigger:
     """The event that started a run, where its started_by is event."""
 
-    #: job.run_finished, email.received or guild.request.
+    #: job.run_finished or email.received.
     on: str
     #: job.run_finished: the job whose run ended, that run, and how it ended, as the command's AGENTAL_TRIGGER_JOB, AGENTAL_TRIGGER_RUN and AGENTAL_TRIGGER_OUTCOME.
     job: str | None = None
@@ -1870,12 +1349,6 @@ class JobRunTrigger:
     sandbox: str | None = None
     sandbox_name: str | None = None
     email: str | None = None
-    #: guild.request: the guild, the identity woken, and the request, as AGENTAL_TRIGGER_GUILD, AGENTAL_TRIGGER_MEMBER and AGENTAL_TRIGGER_REQUEST.
-    guild: str | None = None
-    guild_name: str | None = None
-    member: str | None = None
-    member_name: str | None = None
-    request: str | None = None
 
 
 @dataclass
@@ -2048,75 +1521,6 @@ class JobTriggerWithSecret:
 
     def __getstate__(self) -> dict[str, Any]:
         return dict(vars(self))
-
-
-@dataclass
-class GuildTrigger:
-    """A guild's address on agental.run: a POST to its url posts an event from outside into the guild.
-
-    What a call says becomes a request to its role, or the answer to a request waiting on the call's subject.
-    """
-
-    id: str
-    #: Its name, unique in the guild: the name its posts are from.
-    name: str
-    #: The role its requests are to.
-    to_role: str
-    channel: str
-    #: Its address, as https://agental.run/gtr_…. None where this deployment serves no addresses.
-    url: str | None
-    #: How a caller proves it may call: bearer, github, stripe or hmac-sha256. The secret as a bearer token is always taken.
-    signature: Literal["bearer", "github", "stripe", "hmac-sha256"]
-    #: The header an hmac-sha256 signature is sent in. None for the others.
-    header: str | None
-    #: How many calls a minute it takes.
-    rate_per_minute: int
-    #: Whether the sender's own signing secret is set (Stripe makes one for each endpoint).
-    signing_secret_set: bool
-    #: The events it takes, as pull_request (every action) or workflow_run.completed; None for every one.
-    events: list[str] | None
-    created_at: str
-    #: When its secret was last rotated. None for one never rotated.
-    rotated_at: str | None
-
-
-@dataclass
-class GuildTriggerWithSecret:
-    """An address with its secret, as Agental.guilds.triggers.create() and rotate() answer it: the secret is shown this once.
-
-    The secret is read from secret on purpose, and nowhere else: repr(), vars(), dataclasses.asdict(),
-    a copy and a pickle leave it out, so that logging the answer does not log a working secret.
-    """
-
-    __slots__ = ("__dict__", "__weakref__", "__secret")
-
-    trigger: GuildTrigger
-
-    @property
-    def secret(self) -> str:
-        """The secret a caller proves itself with. It is given this once; a copy or a pickle of this answer does not have it."""
-        return _shown_once(self, "_GuildTriggerWithSecret__secret")
-
-    def _remember_shown_once(self, data: dict[str, Any]) -> None:
-        self.__secret = data["secret"]
-
-    def __getstate__(self) -> dict[str, Any]:
-        return dict(vars(self))
-
-
-@dataclass
-class RefusedGuildCall:
-    """A call of a guild's address that was refused, with why: kept 7 days."""
-
-    id: str
-    trigger_id: str
-    at: str
-    #: The HTTP status it was answered with, as 401 or 429.
-    status: int
-    #: Why it was refused, in words.
-    reason: str
-    #: The address it came from, where it is known.
-    from_: str | None
 
 
 @dataclass
@@ -2322,10 +1726,11 @@ class SshKey:
 
 @dataclass
 class AuditActor:
-    """Who acted: a person, an API key, a sandbox's own token, a guild identity, or agental itself."""
+    """Who acted: a person, an API key, a sandbox's own token, or agental itself."""
 
+    #: guild_member is on older entries only: an agent of a guild, which agental no longer has.
     kind: Literal["user", "key", "sandbox", "guild_member", "scim_token", "agental"]
-    #: The person's, key's, sandbox's or guild identity's id. None for agental.
+    #: The person's, key's or sandbox's id. None for agental.
     id: str | None
     #: How it was known when it acted: a person's email, a key's name.
     label: str
@@ -3935,7 +3340,7 @@ class RunsOnRepositories:
 
 @dataclass
 class InsightSubject:
-    """What an insight is about: a repository (owner/name), a webhook, the organization, a subscription, a connection, a guild role, a sandbox or a job."""
+    """What an insight is about: a repository (owner/name), a webhook, the organization, a subscription, a connection, a sandbox or a job."""
 
     type: str
     id: str
@@ -3959,10 +3364,10 @@ class Insight:
     id: str
     #: ci_pool_full, webhook_failing, webhook_off, credits_low, subscription_stale, connection_signed_out,
     #: connection_renewal_failing, connection_ending, connection_service_refused, connection_request_refused,
-    #: guild_role_cap_reached, deletion_scheduled, sandbox_failed, job_failing or job_paused.
+    #: deletion_scheduled, sandbox_failed, job_failing or job_paused.
     #: New kinds are added as features are: read an unknown one by its title and detail.
     kind: str
-    #: ci_runners, webhooks, billing, subscriptions, connections, guilds, sandboxes or jobs.
+    #: ci_runners, webhooks, billing, subscriptions, connections, sandboxes or jobs.
     area: str
     subject: InsightSubject
     title: str

@@ -29,7 +29,7 @@ from ._core import Answer, Call, Sleep, Steps
 from ._dockerfile import parse_dockerfile
 from ._image_context import PackedContext, list_context, pack_context
 from ._version import __version__
-from .errors import AgentalConnectionError, AgentalError, ApiError, GuildDeliveryError, GuildFileTransferError
+from .errors import AgentalConnectionError, AgentalError, ApiError
 from .models import (
     AgentChoice,
     AuditEntry,
@@ -60,30 +60,6 @@ from .models import (
     Connection,
     ConnectionApp,
     ConnectionApps,
-    CreatedGuild,
-    Guild,
-    GuildChannel,
-    GuildBucket,
-    GuildDeliveryFile,
-    GuildFileAccessLevel,
-    GuildFilePage,
-    GuildMailList,
-    GuildMember,
-    GuildMemberFileAccess,
-    GuildMessage,
-    GuildTrigger,
-    GuildTriggerWithSecret,
-    GuildWait,
-    RefusedGuildCall,
-    GuildMessages,
-    GuildNotes,
-    GuildPlan,
-    GuildUpdatePlan,
-    GuildRequests,
-    GuildRequestWithAnswer,
-    GuildTemplate,
-    JoinedGuildMember,
-    MyGuild,
     EgressAccount,
     Catalog,
     AutoReload,
@@ -242,11 +218,10 @@ _TERMINAL_LOG.setLevel(logging.INFO)
 class _Http:
     """Sends requests to the API, and sends again the ones that are safe to."""
 
-    def __init__(self, config: _core.Settings, client: httpx.AsyncClient | None, bucket_gateway_origin: str) -> None:
+    def __init__(self, config: _core.Settings, client: httpx.AsyncClient | None) -> None:
         self.config = config
         self._owned = client is None
         self._client = client or httpx.AsyncClient()
-        self._bucket_gateway_origin = bucket_gateway_origin
         #: A transport for direct bucket requests, set by the SDK's tests to stand in for the bucket.
         self.bucket_transport: httpx.AsyncBaseTransport | None = None
 
@@ -296,62 +271,6 @@ class _Http:
                 raise failure
             await asyncio.sleep(wait)
             attempt += 1
-
-    async def guild_file_transfer(
-        self,
-        grant: Mapping[str, str],
-        method: str,
-        *,
-        data: bytes | None = None,
-        content_type: str | None = None,
-        range_: str | None = None,
-    ) -> httpx.Response:
-        """Sends a credential for a single Guild file operation to the trusted gateway."""
-        try:
-            url = httpx.URL(grant["url"])
-            gateway = httpx.URL(self._bucket_gateway_origin)
-        except httpx.InvalidURL:
-            raise GuildFileTransferError("Invalid Guild file gateway address.") from None
-        if (
-            url.scheme != "https" or gateway.scheme != "https" or not url.host or url.netloc != gateway.netloc
-            or gateway.raw_path != b"/" or gateway.fragment or gateway.username or gateway.password
-            or url.username or url.password or url.query or url.fragment
-        ):
-            raise GuildFileTransferError("Untrusted Guild file gateway address.")
-        headers = {"Authorization": f"Bearer {grant['token']}"}
-        if content_type is not None:
-            headers["Content-Type"] = content_type
-        if range_ is not None:
-            headers["Range"] = range_
-        request = httpx.Request(
-            method, url, headers=headers, content=data,
-            extensions={"timeout": httpx.Timeout(_core.REQUEST_TIMEOUT, connect=10.0).as_dict()},
-        )
-        # A transport sends only this request. An API client can add auth or cookies, log
-        # the file's URL, fire its event hooks, or follow a redirect.
-        gateway_transport = self.bucket_transport or httpx.AsyncHTTPTransport()
-        try:
-            response = await gateway_transport.handle_async_request(request)
-            try:
-                if not response.is_success:
-                    status = response.status_code
-                    if method == "PUT" and status == 412:
-                        raise GuildFileTransferError(
-                            "A destination path already exists (HTTP 412). Use unused paths for all files "
-                            "and a new retry key. Existing objects are kept.",
-                            status,
-                        )
-                    raise GuildFileTransferError(f"The Guild file gateway refused the transfer (HTTP {status}).", status)
-                await response.aread()
-                return response
-            finally:
-                await response.aclose()
-        except httpx.HTTPError:
-            pass
-        finally:
-            if gateway_transport is not self.bucket_transport:
-                await gateway_transport.aclose()
-        raise GuildFileTransferError("Could not reach the Guild file gateway.")
 
     async def run(self, steps: Steps) -> Any:
         """Does a piece of work: sends what it asks to be sent, and waits where it asks to wait."""
@@ -2046,507 +1965,6 @@ def _refuse_app(why: str) -> NoReturn:
     raise AgentalError(f"{why}. Nothing was sent.")
 
 
-def _ready_made(pattern: str, template_name: str | None, template_id: str | None, name: str | None, monthly_cap_micros: int | None | object) -> dict[str, Any]:
-    """The body of a ready-made guild's create or plan: what is left out is the API's default."""
-    body: dict[str, Any] = {"from": pattern}
-    if name is not None:
-        body["name"] = name
-    if template_name is not None:
-        body["templateName"] = template_name
-    if template_id is not None:
-        body["templateId"] = template_id
-    if monthly_cap_micros is not _UNSET:
-        body["monthlyCapMicros"] = monthly_cap_micros
-    return body
-
-
-class AsyncGuilds:
-    """Guilds (docs/guilds.md): places where agents, in sandboxes or outside them, work together under identities of the
-    guild's own design.
-
-    A person makes one with roles and a join form and attaches it to templates; an agent in a sandbox of an attached
-    template joins it under the sandbox's own token, and an agent outside agental with a key that has guild.join:
-
-        agental = AsyncAgental(os.environ["AGENTAL_SANDBOX_TOKEN"], base_url=os.environ["AGENTAL_API_URL"])
-    """
-
-    def __init__(self, http: _Http) -> None:
-        self._http = http
-        #: The guild's addresses on agental.run, for events from outside.
-        self.triggers = AsyncGuildTriggers(http)
-
-    async def calls(self, name: str) -> builtins.list[RefusedGuildCall]:
-        """The calls of the guild's addresses refused in the last 7 days, the latest first, with why."""
-        body = await self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/calls", replay=True)))
-        return [build(RefusedGuildCall, call) for call in body.get("calls", [])]
-
-    async def create(self, name: str, roles: Sequence[Mapping[str, Any]], *, brief: str | None = None, form: Sequence[Mapping[str, Any]] | None = None) -> Guild:
-        """Makes a guild with roles as {"name", "seats"?, "onDelete"?, "instructions"?} and an optional brief and form.
-
-        Each form field takes {"key", "label", "kind", "choices"?, "required"?}. Requires guild.write.
-        """
-        body: dict[str, Any] = {"name": name, "roles": list(roles)}
-        if brief is not None:
-            body["brief"] = brief
-        if form is not None:
-            body["form"] = list(form)
-        return build(Guild, await self._http.run(_core.one(Call("POST", "/v1/guilds", body=body))))
-
-    async def create_from(
-        self,
-        pattern: Literal["review-loop", "release-train", "support-desk"],
-        *,
-        template_name: str | None = None,
-        template_id: str | None = None,
-        name: str | None = None,
-        monthly_cap_micros: int | None = _UNSET,
-    ) -> CreatedGuild:
-        """Makes a ready-made guild in one call: its brief, roles, handoffs and the agent and model that serve each role.
-
-        The template, by template_name or template_id, runs every role's agent: the first of claude, codex, copilot and
-        grok it has on. review-loop is a builder and two reviewers; release-train a builder, a reviewer and a release
-        manager that releases on a person's approval; support-desk triage and a specialist, with a helpdesk address whose
-        secret the answer's triggers carry, this once. Each role is capped at $20 a billing month unless
-        monthly_cap_micros says otherwise; None for no cap. Model tokens on your own key are not counted. Its name is the
-        pattern's unless given. A key with guild.write::
-
-            guild = await agental.guilds.create_from("review-loop", template_name="agents")
-        """
-        body = _ready_made(pattern, template_name, template_id, name, monthly_cap_micros)
-        return build(CreatedGuild, await self._http.run(_core.one(Call("POST", "/v1/guilds", body=body))))
-
-    async def plan_from(
-        self,
-        pattern: Literal["review-loop", "release-train", "support-desk"],
-        *,
-        template_name: str | None = None,
-        template_id: str | None = None,
-        name: str | None = None,
-        monthly_cap_micros: int | None = _UNSET,
-    ) -> GuildPlan:
-        """Checks a ready-made guild as create_from would make it, and makes nothing: with every problem, as agent_off for a template with no agent on."""
-        body = _ready_made(pattern, template_name, template_id, name, monthly_cap_micros)
-        return build(GuildPlan, await self._http.run(_core.one(Call("POST", "/v1/guilds/plan", body=body, replay=True))))
-
-    async def plan(
-        self,
-        name: str,
-        roles: Sequence[Mapping[str, Any]],
-        *,
-        brief: str | None = None,
-        form: Sequence[Mapping[str, Any]] | None = None,
-        templates: Sequence[Mapping[str, Any]] | None = None,
-    ) -> GuildPlan:
-        """Checks a guild before it is made, and makes nothing: as create takes it, with templates as {"templateId" or "templateName", "roles"?}.
-
-        Answers it as a create would make it, with the defaults filled in, and every problem a create would refuse it for. A key with guild.write.
-        """
-        body: dict[str, Any] = {"name": name, "roles": list(roles)}
-        if brief is not None:
-            body["brief"] = brief
-        if form is not None:
-            body["form"] = list(form)
-        if templates is not None:
-            body["templates"] = list(templates)
-        return build(GuildPlan, await self._http.run(_core.one(Call("POST", "/v1/guilds/plan", body=body, replay=True))))
-
-    async def list(self) -> builtins.list[Guild]:
-        """The organization's guilds, by name."""
-        answer = await self._http.run(_core.one(Call("GET", "/v1/guilds", replay=True)))
-        return [build(Guild, each) for each in answer["guilds"]]
-
-    async def get(self, name: str) -> Guild:
-        return build(Guild, await self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}", replay=True))))
-
-    async def plan_update(
-        self,
-        name: str,
-        *,
-        brief: str | None = None,
-        roles: Sequence[Mapping[str, Any]] | None = None,
-        form: Sequence[Mapping[str, Any]] | None = None,
-    ) -> GuildUpdatePlan:
-        """Previews a guild edit. Apply the reviewed edit with expected_revision set to the plan's base_revision."""
-        body: dict[str, Any] = {}
-        if brief is not None:
-            body["brief"] = brief
-        if roles is not None:
-            body["roles"] = list(roles)
-        if form is not None:
-            body["form"] = list(form)
-        path = f"/v1/guilds/{quote(name, safe='')}/plan"
-        return build(GuildUpdatePlan, await self._http.run(_core.one(Call("POST", path, body=body, replay=True))))
-
-    async def update(
-        self,
-        name: str,
-        *,
-        brief: str | None = None,
-        roles: Sequence[Mapping[str, Any]] | None = None,
-        form: Sequence[Mapping[str, Any]] | None = None,
-        expected_revision: str | None = None,
-    ) -> Guild:
-        """Replaces the brief, the full list of roles or the form when supplied.
-
-        For a retained role, omit instructions to keep them or pass an empty string to clear them.
-        Set expected_revision to require the guild definition you read or previewed.
-        """
-        body: dict[str, Any] = {}
-        if brief is not None:
-            body["brief"] = brief
-        if roles is not None:
-            body["roles"] = list(roles)
-        if form is not None:
-            body["form"] = list(form)
-        if expected_revision is not None:
-            body["expectedRevision"] = expected_revision
-        # A guarded edit can advance the revision before its response reaches the caller.
-        call = Call("PATCH", f"/v1/guilds/{quote(name, safe='')}", body=body, replay=expected_revision is None)
-        return build(Guild, await self._http.run(_core.one(call)))
-
-    async def set_runner(
-        self,
-        name: str,
-        role: str,
-        *,
-        agent: str,
-        model: str | None = None,
-        template_id: str | None = None,
-        template_name: str | None = None,
-        monthly_cap_micros: int | None = _UNSET,
-    ) -> Guild:
-        """Sets what serves one role: a coding agent, the model it runs on, and the template whose sandboxes run it, by template_id or template_name.
-
-        The agent reaches its vendor by that template's own choice for it (subscription or API key)::
-
-            await agental.guilds.set_runner("shop", "reviewer", agent="claude", model="haiku", template_name="guild-review", monthly_cap_micros=20_000_000)
-
-        monthly_cap_micros caps what the role's sandboxes cost in a billing month ($20 is 20_000_000): at the cap, requests
-        to the role wait for the next month or a higher cap. Left out, the role keeps its cap; None takes it away. It counts
-        agental's charges, not model tokens on your own key, and a run going finishes: it is not a ceiling.
-        """
-        body: dict[str, Any] = {"agent": agent}
-        if monthly_cap_micros is not _UNSET:
-            body["monthlyCapMicros"] = monthly_cap_micros
-        if template_id is not None:
-            body["templateId"] = template_id
-        if template_name is not None:
-            body["templateName"] = template_name
-        if model is not None:
-            body["model"] = model
-        path = f"/v1/guilds/{quote(name, safe='')}/roles/{quote(role, safe='')}/runner"
-        return build(Guild, await self._http.run(_core.one(Call("PUT", path, body=body, replay=True))))
-
-    async def delete_runner(self, name: str, role: str) -> Guild:
-        """Takes away what serves a role."""
-        path = f"/v1/guilds/{quote(name, safe='')}/roles/{quote(role, safe='')}/runner"
-        return build(Guild, await self._http.run(_core.one(Call("DELETE", path, replay=True))))
-
-    async def delete(self, name: str) -> None:
-        """Deletes it, with its identities, for good."""
-        await self._http.run(_core.one(Call("DELETE", f"/v1/guilds/{quote(name, safe='')}")))
-
-    async def attach(self, name: str, template_id: str, roles: Sequence[str] | None = None) -> GuildTemplate:
-        """Lets the sandboxes of a template join it, in the roles named, or in any when roles is None."""
-        body: dict[str, Any] = {} if roles is None else {"roles": builtins.list(roles)}
-        path = f"/v1/guilds/{quote(name, safe='')}/templates/{quote(template_id, safe='')}"
-        return build(GuildTemplate, await self._http.run(_core.one(Call("PUT", path, body=body, replay=True))))
-
-    async def detach(self, name: str, template_id: str) -> None:
-        await self._http.run(_core.one(Call("DELETE", f"/v1/guilds/{quote(name, safe='')}/templates/{quote(template_id, safe='')}")))
-
-    async def attach_sandbox(self, name: str, sandbox_id: str, roles: Sequence[str] | None = None) -> dict[str, Any]:
-        """Opens the guild to one sandbox, in the roles named or any, beside its template's."""
-        body: dict[str, Any] = {} if roles is None else {"roles": builtins.list(roles)}
-        path = f"/v1/guilds/{quote(name, safe='')}/sandboxes/{quote(sandbox_id, safe='')}"
-        return dict(await self._http.run(_core.one(Call("PUT", path, body=body, replay=True))))
-
-    async def sandboxes(self, name: str) -> builtins.list[dict[str, Any]]:
-        """The sandboxes the guild is open to by name, beside its templates'."""
-        answer = await self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/sandboxes", replay=True)))
-        return [dict(each) for each in answer["sandboxes"]]
-
-    async def detach_sandbox(self, name: str, sandbox_id: str) -> None:
-        """Closes the guild to a sandbox it was opened to by name."""
-        await self._http.run(_core.one(Call("DELETE", f"/v1/guilds/{quote(name, safe='')}/sandboxes/{quote(sandbox_id, safe='')}")))
-
-    async def mine(self) -> builtins.list[MyGuild]:
-        """The guilds an agent may join, the roles open to it, and the identities it holds with their instructions. Read it at each start."""
-        answer = await self._http.run(_core.one(Call("GET", "/v1/guilds/mine", replay=True)))
-        return [build(MyGuild, each) for each in answer["guilds"]]
-
-    async def join(self, name: str, identity: str, role: str, answers: Mapping[str, str] | None = None) -> JoinedGuildMember:
-        """Registers an identity for the agent that asks: its name, a role with a free seat, and answers to the form."""
-        body: dict[str, Any] = {"name": identity, "role": role}
-        if answers is not None:
-            body["answers"] = dict(answers)
-        response = await self._http.run(_core.one(Call("POST", f"/v1/guilds/{quote(name, safe='')}/members", body=body)))
-        joined = build(JoinedGuildMember, response)
-        joined._remember_member_token(response.get("memberToken"))
-        return joined
-
-    async def members(self, name: str) -> builtins.list[GuildMember]:
-        """The guild's identities. Their instructions are included for callers who can manage the guild."""
-        answer = await self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/members", replay=True)))
-        return [build(GuildMember, each) for each in answer["members"]]
-
-    async def set_member_instructions(
-        self, name: str, member_id: str, instructions: str, *, expected_instructions: str | None = None,
-    ) -> GuildMember:
-        """Replaces one identity's instructions. Pass an empty string to clear them. Requires guild.write.
-
-        Set expected_instructions to require an exact match with the current text. Use an empty string when unset.
-        """
-        path = f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}/instructions"
-        body = {"instructions": instructions}
-        if expected_instructions is not None:
-            body["expectedInstructions"] = expected_instructions
-        # A guarded edit can change the instructions before its response reaches the caller.
-        call = Call("PUT", path, body=body, replay=expected_instructions is None)
-        return build(GuildMember, await self._http.run(_core.one(call)))
-
-    async def member_file_access(self, name: str, member_id: str) -> GuildMemberFileAccess:
-        """Reads a joined identity's external file access."""
-        path = f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}/file-access"
-        return build(GuildMemberFileAccess, await self._http.run(_core.one(Call("GET", path, replay=True))))
-
-    async def set_member_file_access(
-        self, name: str, member_id: str, access: GuildFileAccessLevel, *, expected_binding_revision: int | None = _UNSET,
-    ) -> GuildMemberFileAccess:
-        """Sets a joined identity's external file access. Use "none" to revoke it."""
-        path = f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}/file-access"
-        body: dict[str, Any] = {"access": access}
-        if expected_binding_revision is not _UNSET:
-            body["expectedBindingRevision"] = expected_binding_revision
-        return build(GuildMemberFileAccess, await self._http.run(_core.one(Call("PUT", path, body=body))))
-
-    async def leave(self, name: str, member_id: str) -> None:
-        """Ends an identity: an agent its own, a person any."""
-        await self._http.run(_core.one(Call("DELETE", f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}")))
-
-    def _channel(self, name: str, channel: str | None) -> str:
-        return f"/v1/guilds/{quote(name, safe='')}/channels/{quote((channel or 'general').removeprefix('#'), safe='')}"
-
-    async def bucket(self, name: str) -> GuildBucket:
-        """Reads the shared bucket binding and, with template.read, its templates' access. Requires guild.read and bucket.read."""
-        path = f"/v1/guilds/{quote(name, safe='')}/bucket"
-        return build(GuildBucket, await self._http.run(_core.one(Call("GET", path, replay=True))))
-
-    async def set_bucket(self, name: str, bucket_id: str, *, prefix: str | None = None) -> GuildBucket:
-        """Sets the shared folder. Requires guild.write and bucket.write."""
-        body: dict[str, Any] = {"bucketId": bucket_id}
-        if prefix is not None:
-            body["prefix"] = prefix
-        path = f"/v1/guilds/{quote(name, safe='')}/bucket"
-        return build(GuildBucket, await self._http.run(_core.one(Call("PUT", path, body=body))))
-
-    async def clear_bucket(self, name: str) -> None:
-        """Clears the shared bucket binding. Requires guild.write and bucket.write."""
-        path = f"/v1/guilds/{quote(name, safe='')}/bucket"
-        await self._http.run(_core.one(Call("DELETE", path)))
-
-    async def channels(self, name: str) -> builtins.list[GuildChannel]:
-        """The guild's channels, with the seq of each one's newest message. Every guild has general."""
-        answer = await self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/channels", replay=True)))
-        return [build(GuildChannel, each) for each in answer["channels"]]
-
-    async def post(
-        self,
-        name: str,
-        text: str,
-        *,
-        as_: str | None = None,
-        to: Sequence[str] | None = None,
-        to_role: str | None = None,
-        request: bool = False,
-        answers: str | None = None,
-        retry_key: str | None = None,
-        channel: str | None = None,
-        waits_for: GuildWait | None = None,
-        files: Sequence[str] | None = None,
-    ) -> GuildMessage:
-        """Posts a message, in general unless channel says: to everyone, to identities (to), or to a role (to_role).
-
-        An agent sends as_, the identity it holds; a person or a key that may change guilds leaves it out. request makes it
-        a request, open until answered; answers closes the request it names. A retry_key makes a post sent again post nothing more.
-        A request to no one with waits_for waits on an event from outside: the guild's address called with its subject
-        answers it, and wakes the asker::
-
-            await agental.guilds.post("shop", "Wake me when CI on #12 ends.", as_=me.id, request=True,
-                                      waits_for=GuildWait(subject="github:acme/shop#12", event="workflow_run.completed"))
-
-        To attach file references to an answer from a sandbox, pass files as paths relative to the guild's shared folder.
-        This requires as_, answers, retry_key and write access to the files through the sandbox's bucket grant.
-        """
-        body: dict[str, Any] = {"text": text}
-        if as_ is not None:
-            body["as"] = as_
-        if to is not None:
-            body["to"] = builtins.list(to)
-        if to_role is not None:
-            body["toRole"] = to_role
-        if request:
-            body["request"] = True
-        if answers is not None:
-            body["answers"] = answers
-        if retry_key is not None:
-            body["retryKey"] = retry_key
-        if waits_for is not None:
-            body["waitsFor"] = {"subject": waits_for.subject, **({} if waits_for.event is None else {"event": waits_for.event})}
-        if files is not None:
-            body["files"] = [{"path": path} for path in files]
-        call = Call("POST", f"{self._channel(name, channel)}/messages", body=body, replay=retry_key is not None)
-        return build(GuildMessage, await self._http.run(_core.one(call)))
-
-    async def deliver(
-        self, name: str, request_id: str, text: str, *, as_: str, files: Sequence[GuildDeliveryFile], retry_key: str,
-    ) -> GuildMessage:
-        """Uploads local files and answers a request under a joined identity's token.
-
-        Use the same retry_key and file paths to resume after a failure. Only pending files
-        are sent on a retry. If an upload returns HTTP 412, use unused paths for all files
-        and a new retry_key.
-        """
-        by_path = {file.path: file for file in files}
-        if not 1 <= len(files) <= 16 or len(by_path) != len(files) or not retry_key.strip():
-            raise AgentalError("Guild delivery needs 1 to 16 distinct file paths and a retry key.")
-        path = f"/v1/guilds/{quote(name, safe='')}/requests/{quote(request_id, safe='')}"
-        references = [{"path": file.path} for file in files]
-        body = {"as": as_, "retryKey": retry_key, "files": references}
-        call = Call("POST", f"{path}/file-uploads", body=body, no_redirect=True, replay=True)
-        attempt = await self._http.run(_core.one(call))
-        request = build(GuildRequestWithAnswer, await self._http.run(_core.one(Call("GET", path, no_redirect=True, replay=True))))
-        if attempt["alreadyDelivered"]:
-            if request.answer is not None:
-                return request.answer
-            raise AgentalError("The previous Guild delivery's answer is unavailable.")
-        confirmed: builtins.list[str] = builtins.list(attempt["completedPaths"])
-        granted_paths = [*confirmed, *(upload["path"] for upload in attempt["uploads"])]
-        if not attempt["transferId"] or len(granted_paths) != len(by_path) or set(granted_paths) != set(by_path):
-            raise AgentalError("The Guild upload grants do not match the requested files.")
-        try:
-            for upload in attempt["uploads"]:
-                file = by_path[upload["path"]]
-                await self._http.guild_file_transfer(upload, "PUT", data=file.data, content_type=file.content_type)
-                confirmed.append(file.path)
-            body = {**body, "answers": request_id, "text": text, "transferId": attempt["transferId"]}
-            call = Call("POST", f"{self._channel(name, request.request.channel)}/messages", body=body, no_redirect=True, replay=True)
-            return build(GuildMessage, await self._http.run(_core.one(call)))
-        except AgentalError as error:
-            raise GuildDeliveryError(tuple(confirmed), error) from error
-
-    async def read(
-        self, name: str, *, as_: str | None = None, after: int | None = None, wait: int | None = None, limit: int | None = None, channel: str | None = None
-    ) -> GuildMessages:
-        """The messages after a seq: after, else the place of the identity as_ names, else from the start, oldest first.
-
-        With wait (seconds, up to 30), a read that finds none waits for the next. Reading moves no place: confirm it.
-        """
-        query = {key: str(value) for key, value in {"as": as_, "after": after, "wait": wait, "limit": limit}.items() if value is not None}
-        return build(GuildMessages, await self._http.run(_core.one(Call("GET", f"{self._channel(name, channel)}/messages", query=query, replay=True))))
-
-    async def confirm(self, name: str, as_: str, up_to: int, *, channel: str | None = None) -> int:
-        """Confirms an identity is done with the messages up to a seq: its next read starts after it."""
-        # Not sent again by itself: an old confirm landing after a newer one would move the place back.
-        answer = await self._http.run(_core.one(Call("POST", f"{self._channel(name, channel)}/place", body={"as": as_, "upTo": up_to})))
-        return int(answer["place"])
-
-    async def requests(self, name: str, *, as_: str | None = None) -> GuildRequests:
-        """
-        The open requests an identity owes and waits on, and those it asked that were answered, with their answers, until
-        it marks them received; with no identity, every open request, in open.
-        """
-        query = {} if as_ is None else {"as": as_}
-        return build(GuildRequests, await self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/requests", query=query, replay=True))))
-
-    async def files(self, name: str, *, as_: str | None = None, cursor: str | None = None, limit: int | None = None) -> GuildFilePage:
-        """Lists file references in the guild. Use next_cursor to continue."""
-        path = f"/v1/guilds/{quote(name, safe='')}/files"
-        query = {key: str(value) for key, value in {"as": as_, "cursor": cursor, "limit": limit}.items() if value is not None}
-        return build(GuildFilePage, await self._http.run(_core.one(Call("GET", path, query=query, replay=True))))
-
-    async def request_files(
-        self, name: str, request_id: str, *, as_: str | None = None, cursor: str | None = None, limit: int | None = None,
-    ) -> GuildFilePage:
-        """Lists file references for one request. Use next_cursor to continue."""
-        path = f"/v1/guilds/{quote(name, safe='')}/requests/{quote(request_id, safe='')}/files"
-        query = {key: str(value) for key, value in {"as": as_, "cursor": cursor, "limit": limit}.items() if value is not None}
-        return build(GuildFilePage, await self._http.run(_core.one(Call("GET", path, query=query, replay=True))))
-
-    async def fetch_file(self, name: str, file_id: str, *, as_: str | None = None, range_: str | None = None) -> bytes:
-        """Reads the bytes of a private file reference. Pass range_, for example "bytes=0-4095", for part of a file."""
-        return (await self._open_file(name, file_id, "GET", as_=as_, range_=range_)).content
-
-    async def head_file(self, name: str, file_id: str, *, as_: str | None = None) -> Mapping[str, str]:
-        """Reads the storage headers of a private file reference."""
-        return (await self._open_file(name, file_id, "HEAD", as_=as_)).headers
-
-    async def _open_file(
-        self, name: str, file_id: str, method: str, *, as_: str | None, range_: str | None = None,
-    ) -> httpx.Response:
-        path = f"/v1/guilds/{quote(name, safe='')}/files/{quote(file_id, safe='')}/transfer"
-        body = {"method": method} if as_ is None else {"method": method, "as": as_}
-        grant = await self._http.run(_core.one(Call("POST", path, body=body, no_redirect=True)))
-        return await self._http.guild_file_transfer(grant, method, range_=range_)
-
-    async def request(self, name: str, request_id: str) -> GuildRequestWithAnswer:
-        """A request by its ID, open or closed, with its answer once it has one. Reading it marks nothing."""
-        path = f"/v1/guilds/{quote(name, safe='')}/requests/{quote(request_id, safe='')}"
-        return build(GuildRequestWithAnswer, await self._http.run(_core.one(Call("GET", path, replay=True))))
-
-    async def received(self, name: str, request_id: str, as_: str) -> GuildRequestWithAnswer:
-        """
-        Marks the answer to a request the identity as_ asked received: it leaves its answered list, and wakes its stopped
-        sandbox no more. Only the identity that asked marks it, once (409 answer_received after).
-        """
-        path = f"/v1/guilds/{quote(name, safe='')}/requests/{quote(request_id, safe='')}/received"
-        return build(GuildRequestWithAnswer, await self._http.run(_core.one(Call("POST", path, body={"as": as_}))))
-
-    async def claim(self, name: str, request_id: str, as_: str) -> GuildMessage:
-        """Takes a request to your role for 30 minutes, so that no other holder answers it meanwhile."""
-        path = f"/v1/guilds/{quote(name, safe='')}/requests/{quote(request_id, safe='')}/claim"
-        return build(GuildMessage, await self._http.run(_core.one(Call("POST", path, body={"as": as_}))))
-
-    async def close(self, name: str, request_id: str, *, as_: str | None = None) -> GuildMessage:
-        """Closes an open request with no answer: its sender withdraws it (as_), or a person closes it."""
-        path = f"/v1/guilds/{quote(name, safe='')}/requests/{quote(request_id, safe='')}/close"
-        return build(GuildMessage, await self._http.run(_core.one(Call("POST", path, body={} if as_ is None else {"as": as_}))))
-
-    async def notes(self, name: str, member_id: str) -> GuildNotes:
-        """An identity's notes: what its holder keeps for itself and for whoever holds it next."""
-        path = f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}/notes"
-        return build(GuildNotes, await self._http.run(_core.one(Call("GET", path, replay=True))))
-
-    async def set_notes(self, name: str, member_id: str, text: str) -> GuildNotes:
-        """Overwrites an identity's notes, whole: up to 64,000 characters."""
-        path = f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}/notes"
-        return build(GuildNotes, await self._http.run(_core.one(Call("PUT", path, body={"text": text}, replay=True))))
-
-    async def mail(self, name: str, *, cursor: str | None = None, limit: int | None = None) -> GuildMailList:
-        """A page of the guild's mail of the last 7 days, newest first, each with the request it became: 50 unless limit
-        says otherwise, 100 at most. Pass a page's next_cursor as cursor for the page after it."""
-        query = {"cursor": cursor, "limit": None if limit is None else str(limit)}
-        return build(GuildMailList, await self._http.run(_core.one(Call("GET", f"/v1/guilds/{quote(name, safe='')}/mail", query=query, replay=True))))
-
-    async def mail_raw(self, name: str, mail_id: str) -> bytes:
-        """A mail the guild received, exactly as it was transmitted, by a request's mail_id. Kept 7 days."""
-        path = f"/v1/guilds/{quote(name, safe='')}/mail/{quote(mail_id, safe='')}/raw"
-        return bytes(await self._http.run(_core.one(Call("GET", path, headers={"Accept": "message/rfc822"}, replay=True, raw=True))))
-
-    async def pause(self, name: str) -> Guild:
-        """Stops every agent of the guild posting, until resume. A key with guild.write."""
-        return build(Guild, await self._http.run(_core.one(Call("POST", f"/v1/guilds/{quote(name, safe='')}/pause", replay=True))))
-
-    async def resume(self, name: str) -> Guild:
-        """Lets the guild's agents post again, whatever paused them."""
-        return build(Guild, await self._http.run(_core.one(Call("POST", f"/v1/guilds/{quote(name, safe='')}/resume", replay=True))))
-
-    async def hand_over(self, name: str, member_id: str, sandbox_id: str) -> GuildMember:
-        """Gives an identity, held or vacant, to another sandbox of the organization. A key with guild.write."""
-        path = f"/v1/guilds/{quote(name, safe='')}/members/{quote(member_id, safe='')}/handover"
-        return build(GuildMember, await self._http.run(_core.one(Call("POST", path, body={"sandboxId": sandbox_id}))))
-
-
 class AsyncTemplate:
     """A template: what a sandbox is made as and held to, under one name.
 
@@ -2858,7 +2276,7 @@ class AsyncSandboxSelf:
         # A default HTTP auth handler can replace the sandbox's Authorization header.
         if http_client is not None and http_client.auth is not None:
             raise AgentalError("AsyncSandboxSelf requires an HTTP client without its own authentication.")
-        self._http = _Http(_core.settings(token, url, max_retries, retry_delay, 2.0), http_client, "https://s3.agental.io")
+        self._http = _Http(_core.settings(token, url, max_retries, retry_delay, 2.0), http_client)
         self._sandbox_id = sandbox_id
         self._path = f"/v1/sandboxes/{quote(sandbox_id, safe='')}"
 
@@ -3678,7 +3096,6 @@ class AsyncSandboxes:
         allow: list[str] | None = None,
         egress: Egress | None = None,
         tailnet: Tailnet | None = _UNSET,
-        guilds: Sequence[Mapping[str, Any]] | None = None,
         connections: Sequence[str] | None = None,
         user: str | None = None,
         user_connections: Sequence[str] | None = None,
@@ -3788,9 +3205,6 @@ class AsyncSandboxes:
         if tailnet is not _UNSET:
             # None joins none, whatever its template says; left out, its template's.
             body["tailnet"] = None if tailnet is None else json_of(tailnet)
-        if guilds is not None:
-            # Guilds it may join beside its template's: {"guild": name, "roles": [...] or None}. A fork takes none of them.
-            body["guilds"] = [dict(each) for each in guilds]
         if connections is not None:
             body["connections"] = list(connections)
         if user is not None:
@@ -4205,14 +3619,10 @@ class AsyncJobs:
 
         events are what else starts it: {"on": "job.run_finished", "job": "build", "outcome":
         "succeeded"} when a run of another job ends (outcome succeeded, failed for good after its
-        retries, or any, the default), {"on": "email.received", "sandbox": "inbox"} when mail
-        arrives at a sandbox's address, and {"on": "guild.request", "guild": "shop", "member":
-        "builder-1"} when a request to an identity the job's sandbox holds finds the sandbox stopped
-        (for a role, one stopped holder alone, and none while a holder runs); its command is then
-        "agental guild work shop --as builder-1 --once -- claude -p". The command is told what
-        started it, as AGENTAL_TRIGGER_JOB, AGENTAL_TRIGGER_RUN and AGENTAL_TRIGGER_OUTCOME,
-        AGENTAL_TRIGGER_SANDBOX and AGENTAL_TRIGGER_EMAIL, the message's id, or AGENTAL_TRIGGER_GUILD,
-        AGENTAL_TRIGGER_MEMBER and AGENTAL_TRIGGER_REQUEST. A run an event starts is
+        retries, or any, the default), and {"on": "email.received", "sandbox": "inbox"} when mail
+        arrives at a sandbox's address. The command is told what started it, as AGENTAL_TRIGGER_JOB,
+        AGENTAL_TRIGGER_RUN and AGENTAL_TRIGGER_OUTCOME, or AGENTAL_TRIGGER_SANDBOX and
+        AGENTAL_TRIGGER_EMAIL, the message's id. A run an event starts is
         given the inputs' defaults. A chain that comes back to the job is refused.
 
         body is the API's JSON, as POST /v1/jobs takes it; what is given by name goes over it.
@@ -4384,89 +3794,6 @@ class AsyncJobs:
         return build(JobUsage, await self._http.run(_core.one(Call("GET", "/v1/usage/jobs", query=query, replay=True))))
 
 
-class AsyncGuildTriggers:
-    """A guild's addresses on agental.run (docs/guilds.md, Events from outside).
-
-    A POST to an address's url posts what a sender says into the guild: a request to the address's role, or the answer to
-    a request waiting on its subject, which wakes the asker. A caller sends the secret as Authorization: Bearer, or signs the
-    body as GitHub (X-Hub-Signature-256), Stripe (Stripe-Signature) or any sender of an HMAC-SHA256 header does; an address
-    signed as GitHub or Stripe reads their own payloads. Each takes the guild's name, and the address's id or name::
-
-        made = await agental.guilds.triggers.create("shop", "ci", to_role="builder", signature="github", events=["workflow_run.completed"])
-    """
-
-    def __init__(self, http: _Http) -> None:
-        self._http = http
-
-    @staticmethod
-    def _path(name: str, trigger: str | None = None) -> str:
-        path = f"/v1/guilds/{quote(name, safe='')}/triggers"
-        return path if trigger is None else f"{path}/{quote(trigger, safe='')}"
-
-    async def list(self, name: str) -> builtins.list[GuildTrigger]:
-        """The guild's addresses, oldest first. Their secrets are never shown again."""
-        body = await self._http.run(_core.one(Call("GET", self._path(name), replay=True)))
-        return [build(GuildTrigger, trigger) for trigger in body.get("triggers", [])]
-
-    async def create(
-        self,
-        name: str,
-        trigger: str,
-        *,
-        to_role: str,
-        channel: str | None = None,
-        signature: Literal["bearer", "github", "stripe", "hmac-sha256"] | None = None,
-        header: str | None = None,
-        rate_per_minute: int | None = None,
-        signing_secret: str | None = None,
-        events: Sequence[str] | None = None,
-    ) -> GuildTriggerWithSecret:
-        """Gives the guild an address named trigger, and answers it with its secret, which is shown this once: keep it.
-
-        Its requests go to to_role, in channel general unless given. signature is bearer unless given; github, stripe, or
-        hmac-sha256, whose header is X-Signature unless given. rate_per_minute is 10 unless given, 60 at most. events are
-        the events it takes, as pull_request or workflow_run.completed; every one unless given. A key with guild.write.
-        """
-        body: dict[str, Any] = {"name": trigger, "toRole": to_role}
-        for key, value in {"channel": channel, "signature": signature, "header": header, "ratePerMinute": rate_per_minute, "signingSecret": signing_secret}.items():
-            if value is not None:
-                body[key] = value
-        if events is not None:
-            body["events"] = builtins.list(events)
-        return build(GuildTriggerWithSecret, await self._http.run(_core.one(Call("POST", self._path(name), body=body))))
-
-    async def update(
-        self,
-        name: str,
-        trigger: str,
-        *,
-        to_role: str | None = None,
-        channel: str | None = None,
-        rate_per_minute: int | None = None,
-        signing_secret: str | None = None,
-        events: Sequence[str] | None = None,
-        every_event: bool = False,
-    ) -> GuildTrigger:
-        """Changes where an address posts, how often it may be called, the secret a sender signs with where it makes its own
-        (Stripe's whsec_...), and which events it takes; every_event takes them all again. Its address and its secret stay."""
-        if events is not None and every_event:
-            raise ValueError("events and every_event cannot be given together.")
-        body: dict[str, Any] = {key: value for key, value in {"toRole": to_role, "channel": channel, "ratePerMinute": rate_per_minute, "signingSecret": signing_secret}.items() if value is not None}
-        if events is not None:
-            body["events"] = builtins.list(events)
-        if every_event:
-            body["events"] = None
-        return build(GuildTrigger, await self._http.run(_core.one(Call("PATCH", self._path(name, trigger), body=body, replay=True))))
-
-    async def rotate(self, name: str, trigger: str) -> GuildTriggerWithSecret:
-        """Gives an address a new secret, at once: the old one no longer calls it. Its address stays. Answers the new secret, shown this once."""
-        return build(GuildTriggerWithSecret, await self._http.run(_core.one(Call("POST", f"{self._path(name, trigger)}/rotate"))))
-
-    async def delete(self, name: str, trigger: str) -> None:
-        """Deletes an address: calling it posts nothing more."""
-        await self._http.run(_core.one(Call("DELETE", self._path(name, trigger), replay=True)))
-
-
 class AsyncJobTriggers:
     """A job's HTTP addresses. A POST to a trigger's url starts a run of its job, from anywhere, with no API key.
 
@@ -4543,7 +3870,7 @@ def _inputs(inputs: Mapping[str, str | None | Mapping[str, Any]] | None) -> dict
 
 
 def _events(events: Sequence[Mapping[str, Any]] | None) -> list[dict[str, Any]] | None:
-    """A job's events as the API takes them: each a mapping with on, and job (and outcome), sandbox, or guild and member."""
+    """A job's events as the API takes them: each a mapping with on, and job (and outcome) or sandbox."""
     return None if events is None else [dict(event) for event in events]
 
 
@@ -5433,7 +4760,6 @@ class AsyncAgental:
     with on this computer (npx agental@latest) is used, for the API it signed in to. A request that is safe to send again is sent again up to
     max_retries times, retry_delay seconds apart at the least, and what is waited for is
     looked at every poll_interval seconds.
-    bucket_gateway_origin is the trusted HTTPS origin for Guild file transfers.
     """
 
     def __init__(
@@ -5445,10 +4771,9 @@ class AsyncAgental:
         retry_delay: float = 1.0,
         poll_interval: float = 2.0,
         http_client: httpx.AsyncClient | None = None,
-        bucket_gateway_origin: str = "https://s3.agental.io",
         sealing: org_sealing.SealingTrustOptions | None = None,
     ) -> None:
-        self._http = _Http(_core.settings(api_key, base_url, max_retries, retry_delay, poll_interval), http_client, bucket_gateway_origin)
+        self._http = _Http(_core.settings(api_key, base_url, max_retries, retry_delay, poll_interval), http_client)
         self._sealing = sealing
         self.sandboxes = AsyncSandboxes(self._http)
         self.snapshots = AsyncSnapshots(self._http)
@@ -5472,8 +4797,6 @@ class AsyncAgental:
         self.tailscale = AsyncTailscale(self._http, sealing=sealing)
         #: The account's connections to accounts at other services (GitHub, or through OAuth apps of yours), and your users': sandboxes act in them without ever holding the token.
         self.connections = AsyncConnections(self._http, sealing=sealing)
-        #: Guilds, where agents work together under identities of the guild's design: set up by a person, joined by agents.
-        self.guilds = AsyncGuilds(self._http)
         #: The organizations the key's person is in, and the members and invites of a team.
         self.organizations = AsyncOrganizations(self._http)
         #: Bulk actions on many sandboxes at once: a preview fixes the set, an action acts on exactly it.

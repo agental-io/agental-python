@@ -12,22 +12,6 @@ class AgentalError(Exception):
     """Every error this SDK raises is one of these."""
 
 
-class GuildFileTransferError(AgentalError):
-    """A private Guild file request failed at the gateway."""
-
-    def __init__(self, message: str, status: int | None = None) -> None:
-        super().__init__(message)
-        self.status = status
-
-
-class GuildDeliveryError(AgentalError):
-    """Delivery failed after a transfer attempt started."""
-
-    def __init__(self, uploaded_paths: tuple[str, ...], cause: AgentalError) -> None:
-        super().__init__(f"Guild delivery did not finish. Confirmed uploads: {len(uploaded_paths)}. {cause}")
-        self.uploaded_paths = uploaded_paths
-
-
 class ApiError(AgentalError):
     """The API refused the request and said why.
 
@@ -64,7 +48,7 @@ class ApiError(AgentalError):
         #: On a start refused with 429 or 409 for its burst: seconds until the same start would cost no burst fee. None
         #: where waiting would not help (running_limit_reached, or a start larger than the plan's whole free
         #: burst). On a large body refused with too_many_uploads or uploads_busy (which the client sends again by
-        #: itself, up to max_retries): seconds to wait before sending it again. On a guild's or the mail's limit refused
+        #: itself, up to max_retries): seconds to wait before sending it again. On the mail's limit refused
         #: with 429: seconds until that limit takes another message. None on most other errors.
         self.retry_after_seconds = retry_after_seconds
         #: On a create or start refused with 429 or 409: how many of the account's creates and starts were refused with the
