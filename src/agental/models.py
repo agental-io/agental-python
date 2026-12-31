@@ -1663,7 +1663,8 @@ class HostRoute:
     hidden: bool
     proxy_path: str
     registered: bool
-    listening: bool
+    #: Always None: agental does not connect to your port to find out whether something listens on it. A request to url tells you.
+    listening: bool | None
     proxy: str
     #: The public address. None when the route is not public or public addresses are off.
     url: str | None

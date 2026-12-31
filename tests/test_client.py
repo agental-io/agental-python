@@ -676,7 +676,7 @@ def test_a_streamed_command_gives_its_output_then_what_it_exited_with() -> None:
 
 def test_a_fork_a_snapshot_and_a_port_ask_for_what_the_api_needs_of_them() -> None:
     snap = {"id": "snap_1", "sandboxId": ID, "name": "before", "createdAt": "", "browsable": False, "size": "small", "sandboxDeleted": False}
-    route = {"id": "rt_1", "sandboxId": ID, "port": 8080, "title": "port-8080", "public": True, "hidden": False, "proxyPath": "/p", "registered": True, "listening": False, "proxy": "available", "url": "https://abc.agental.site"}
+    route = {"id": "rt_1", "sandboxId": ID, "port": 8080, "title": "port-8080", "public": True, "hidden": False, "proxyPath": "/p", "registered": True, "listening": None, "proxy": "available", "url": "https://abc.agental.site"}
     agental, script = scripted(
         answer(200, sandbox()),
         answer(201, sandbox(id="sbx_fork000000000000", name="second-try")),
@@ -778,7 +778,7 @@ def route(id: str, port: int, **changes: Any) -> dict[str, Any]:
         "hidden": False,
         "proxyPath": f"/v1/endpoints/{id}/proxy",
         "registered": True,
-        "listening": True,
+        "listening": None,
         "proxy": "available",
         "url": f"https://{id}.agental.site",
         **changes,
@@ -3121,7 +3121,7 @@ def test_a_stuck_sandbox_is_recovered_by_one_call_with_the_burst_fee_it_may_pay_
 
 def test_who_the_key_belongs_to_and_the_accounts_port_addresses_listed_and_hidden() -> None:
     me = {"id": "usr_1", "name": "Ian", "email": "ian@example.com", "role": "owner", "activeOrganizationId": "org_1", "closed": None}
-    route = {"id": "hr_1", "sandboxId": ID, "port": 3000, "title": "port-3000", "public": True, "hidden": False, "proxyPath": "/v1/endpoints/hr_1/proxy", "registered": True, "listening": True, "proxy": "https://x.agental.site", "url": "https://x.agental.site"}
+    route = {"id": "hr_1", "sandboxId": ID, "port": 3000, "title": "port-3000", "public": True, "hidden": False, "proxyPath": "/v1/endpoints/hr_1/proxy", "registered": True, "listening": None, "proxy": "https://x.agental.site", "url": "https://x.agental.site"}
     agental, script = scripted(answer(200, me), answer(200, {"routes": [route]}), answer(200, {**route, "hidden": True}))
     assert agental.me().email == "ian@example.com"
     assert script.sent[0].url.path == "/v1/me"
