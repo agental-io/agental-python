@@ -2606,7 +2606,9 @@ class AsyncSandbox:
 
         It has that template's variables and files from its next command, without a
         restart. Its size, its disk and its own secrets stay. While it runs, a template that
-        names a bucket is refused with bucket_unavailable: stop it first.
+        names a bucket is refused with bucket_unavailable: stop it first. A key needs
+        sandbox.update, and network.write too where that template's outbound rule lets out more
+        or it adds a bucket to write to past a rule that is not open.
         """
         template_id = template if isinstance(template, str) else template.id
         body = {"templateId": template_id}
